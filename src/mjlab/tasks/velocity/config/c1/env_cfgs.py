@@ -119,7 +119,7 @@ def caltech_c1_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     )
 
   # ---------------------------------------------------------------------------
-  # Commands and curricula: forward motion with increasing target speed.
+  # Commands and curricula: alternately widen the backward and forward range.
   # ---------------------------------------------------------------------------
   twist_cmd = cfg.commands["twist"]
   assert isinstance(twist_cmd, UniformVelocityCommandCfg)
@@ -130,10 +130,31 @@ def caltech_c1_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   twist_cmd.heading_command = False
   twist_cmd.ranges.heading = None
   twist_cmd.rel_standing_envs = 0.0
+  # The shared config forces 20% of commands forward (|vx|); the curriculum
+  # already sets the backward/forward mix.
+  twist_cmd.rel_forward_envs = 0.0
 
+  # Steps count env steps, so N * 24 is PPO iteration N: a new stage every 200
+  # iterations, reaching (-2, 5) m/s at iteration 2600.
+  lin_vel_x_stages = [
+    (0.3, 1.0),
+    (0.0, 1.0),
+    (-0.3, 1.0),
+    (-0.3, 1.5),
+    (-1.0, 1.5),
+    (-1.0, 2.0),
+    (-1.5, 2.0),
+    (-1.5, 2.5),
+    (-2.0, 2.5),
+    (-2.0, 3.0),
+    (-2.0, 3.5),
+    (-2.0, 4.0),
+    (-2.0, 4.5),
+    (-2.0, 5.0),
+  ]
   cfg.curriculum["command_vel"].params["velocity_stages"] = [
-    {"step": 0, "lin_vel_x": (0.3, 1.0)},
-    {"step": 5000 * 24, "lin_vel_x": (0.3, 1.5)},
+    {"step": i * 200 * 24, "lin_vel_x": lin_vel_x}
+    for i, lin_vel_x in enumerate(lin_vel_x_stages)
   ]
   if cfg.scene.terrain is not None and cfg.scene.terrain.terrain_generator is not None:
     cfg.scene.terrain.terrain_generator.curriculum = True
@@ -207,7 +228,7 @@ def caltech_c1_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   # ---------------------------------------------------------------------------
   cfg.events["foot_friction"].params["asset_cfg"].geom_names = foot_geoms
   cfg.events["base_com"].params["asset_cfg"].body_names = (base_body,)
-  cfg.events["reset_base"].params["velocity_range"]["x"] = (0.0, 0.6)
+  cfg.events["reset_base"].params["velocity_range"]["x"] = (-0.3, 0.3)
 
   # ---------------------------------------------------------------------------
   # Play mode: long episodes, clean observations, and randomized terrain resets.
