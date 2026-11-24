@@ -46,6 +46,9 @@ def caltech_c1_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   if not play:
     cfg.scene.num_envs = 4096
 
+  # The defaults (10 solver, 20 line-search) leave contact solves unconverged.
+  cfg.sim.mujoco.iterations = 50
+  cfg.sim.mujoco.ls_iterations = 50
   cfg.sim.mujoco.ccd_iterations = 500
   cfg.sim.contact_sensor_maxmatch = 500
   cfg.sim.nconmax = 70
@@ -115,7 +118,6 @@ def caltech_c1_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     cfg.observations[group].terms["gait_phase"] = ObservationTermCfg(
       func=mdp.gait_phase, params={"period": 0.8}
     )
-  
 
   # ---------------------------------------------------------------------------
   # Commands and curricula: forward motion with increasing target speed.
