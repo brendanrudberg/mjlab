@@ -11,7 +11,6 @@ from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs import mdp as envs_mdp
 from mjlab.envs.mdp.actions import JointPositionActionCfg
 from mjlab.managers.event_manager import EventTermCfg
-from mjlab.managers.observation_manager import ObservationTermCfg
 from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.termination_manager import TerminationTermCfg
 from mjlab.sensor import (
@@ -128,11 +127,6 @@ def caltech_c1_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
         term.func = imu_replacements[sensor_name]
         term.params = {}
 
-  for group in ("actor", "critic"):
-    cfg.observations[group].terms["gait_phase"] = ObservationTermCfg(
-      func=mdp.gait_phase, params={"period": 0.8}
-    )
-
   # ---------------------------------------------------------------------------
   # Commands and curricula: alternately widen the backward and forward range.
   # ---------------------------------------------------------------------------
@@ -227,17 +221,6 @@ def caltech_c1_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     params={"sensor_name": self_collision_cfg.name, "force_threshold": 10.0},
   )
 
-  # 5. Reward for following the gait clock.
-  rewards["gait_contact"] = RewardTermCfg(
-    func=mdp.gait_contact,
-    weight=1.0,
-    params={
-      "sensor_name": "feet_ground_contact",
-      "command_name": "twist",
-      "period": 0.8,
-      "stance_frac": 0.6,
-    },
-  )
   # ---------------------------------------------------------------------------
   # Domain randomization: bind inherited events to C1 geometry and bodies.
   # ---------------------------------------------------------------------------
