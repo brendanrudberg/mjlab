@@ -13,7 +13,6 @@ from mjlab.envs.mdp.actions import JointPositionActionCfg
 from mjlab.managers.event_manager import EventTermCfg
 from mjlab.managers.observation_manager import ObservationTermCfg
 from mjlab.managers.reward_manager import RewardTermCfg
-from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.sensor import (
   ContactMatch,
   ContactSensorCfg,
@@ -192,20 +191,7 @@ def caltech_c1_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     params={"sensor_name": self_collision_cfg.name, "force_threshold": 10.0},
   )
 
-  # 5. Foots swapping position between steps.
-  # Custom function in rewards.py
-  rewards["forward_step"] = RewardTermCfg(
-    func=mdp.forward_step,
-    weight=50.0,
-    params={
-      "sensor_name": "feet_ground_contact",
-      "command_name": "twist",
-      "min_step": 0.05,
-      "asset_cfg": SceneEntityCfg("robot", site_names=foot_sites),
-    },
-  )
-
-  # 6. Reward for following
+  # 5. Reward for following the gait clock.
   rewards["gait_contact"] = RewardTermCfg(
     func=mdp.gait_contact,
     weight=1.0,
