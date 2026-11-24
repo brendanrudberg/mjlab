@@ -1,15 +1,19 @@
 """Caltech C1 constants."""
 
+import math
 from pathlib import Path
 
 import mujoco
 
 from mjlab import MJLAB_SRC_PATH
-from mjlab.actuator import BuiltinPositionActuatorCfg
+from mjlab.actuator import (
+  BuiltinDcMotorActuatorCfg,
+  DcMotorDatasheetParams,
+  DcMotorInputMode,
+)
 from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
 from mjlab.utils.actuator import (
   ElectricActuator,
-  reflected_inertia_from_two_stage_planetary,
 )
 from mjlab.utils.spec_config import CollisionCfg
 
@@ -18,7 +22,12 @@ from mjlab.utils.spec_config import CollisionCfg
 ##
 
 C1_XML: Path = (
-  MJLAB_SRC_PATH / "asset_zoo" / "robots" / "caltech_c1" / "xmls" / "mario_primitive.xml"
+  MJLAB_SRC_PATH
+  / "asset_zoo"
+  / "robots"
+  / "caltech_c1"
+  / "xmls"
+  / "mario_primitive.xml"
 )
 assert C1_XML.exists()
 
@@ -32,34 +41,61 @@ def get_spec() -> mujoco.MjSpec:
 ##
 
 # Motor specs (from MyActuator). No stage MOIs, so we assume a single-stage gearbox.
-ROTOR_INERTIA_RMDX8120 = 1.262e-4 # Manufacturer email
+ROTOR_INERTIA_RMDX8120 = 1.262e-4  # Manufacturer email
 GEAR_RMDX8120 = 19.61
 
 ARMATURE_RMDX8120 = ROTOR_INERTIA_RMDX8120 * GEAR_RMDX8120**2
 
 
+# Datasheet speed-torque points, output side.
+RPM = 2.0 * math.pi / 60.0
+NO_LOAD_SPEED = 158.0 * RPM  # 16.55 rad/s
+RATED_SPEED = 127.0 * RPM  # 13.30 rad/s
+RATED_TORQUE = 43.0  # N*m, continuous (thermal) rating
+PEAK_TORQUE = 120.0  # N*m, current limit
+# The rated and no-load points both lie on the voltage-limit line. Extended to zero
+# speed it gives ~219 N*m, so with the 120 N*m current limit on top, torque is flat
+# up to ~7.5 rad/s and then falls linearly to zero at no-load speed.
+VOLTAGE_LINE_STALL_TORQUE = RATED_TORQUE * NO_LOAD_SPEED / (NO_LOAD_SPEED - RATED_SPEED)
+TORQUE_CAP = 110.0  # N*m, peak minus a safety margin
+
 ACTUATOR_RMDX8120 = ElectricActuator(
   reflected_inertia=ARMATURE_RMDX8120,
-  velocity_limit=16.5, # no-load speed in rad/s
-  effort_limit=120.0, # peak torque in Nm
+  velocity_limit=NO_LOAD_SPEED,
+  effort_limit=PEAK_TORQUE,
 )
 
 NATURAL_FREQ = 10 * 2.0 * 3.1415926535  # 10Hz
-DAMPING_RATIO = 2.0 # compensates for using armature alone rather than armature plus link inertia, per BeyondMimic S1.
+DAMPING_RATIO = 2.0  # compensates for using armature alone rather than armature plus link inertia, per BeyondMimic S1.
 
 STIFFNESS_RMDX8120 = ARMATURE_RMDX8120 * NATURAL_FREQ**2
 
 DAMPING_RMDX8120 = 2.0 * DAMPING_RATIO * ARMATURE_RMDX8120 * NATURAL_FREQ
 
-C1_ACTUATOR_RMDX8120 = BuiltinPositionActuatorCfg(
+# The speed-torque line only depends on stall torque and no-load speed when the
+# drive voltage limit equals the nominal voltage, so the voltage value itself is a
+# placeholder.
+NOMINAL_VOLTAGE = 48.0
+
+# MuJoCo <dcmotor> in position mode: PD on the joint, delivered through the X8-120
+# speed-torque line (drive voltage clamped at nominal) and capped at TORQUE_CAP.
+# Back-EMF damping is integrated implicitly, so it stays stable at the 5 ms step.
+C1_ACTUATOR_RMDX8120 = BuiltinDcMotorActuatorCfg(
   target_names_expr=(
     ".*_hip_joint",
     ".*_knee_joint",
   ),
+  motor_params=DcMotorDatasheetParams(
+    nominal_voltage=NOMINAL_VOLTAGE,
+    stall_torque=VOLTAGE_LINE_STALL_TORQUE,
+    no_load_speed=NO_LOAD_SPEED,
+  ),
+  mode=DcMotorInputMode.POSITION,
   stiffness=STIFFNESS_RMDX8120,
   damping=DAMPING_RMDX8120,
-  effort_limit=ACTUATOR_RMDX8120.effort_limit,
-  armature=ACTUATOR_RMDX8120.reflected_inertia,
+  voltage_limit=NOMINAL_VOLTAGE,
+  effort_limit=TORQUE_CAP,
+  armature=ARMATURE_RMDX8120,
 )
 
 ##
@@ -71,7 +107,6 @@ HOME_KEYFRAME = EntityCfg.InitialStateCfg(
   joint_pos={
     ".*_hip_joint": -0.1,
     ".*_knee_joint": 0.3,
-
   },
   joint_vel={".*": 0.0},
 )
@@ -79,8 +114,10 @@ HOME_KEYFRAME = EntityCfg.InitialStateCfg(
 KNEES_BENT_KEYFRAME = EntityCfg.InitialStateCfg(
   pos=(0.0, 0.0, 1.0124),
   joint_pos={
-    "L_hip_joint": -0.498, "L_knee_joint": 0.80,
-    "R_hip_joint": -0.498, "R_knee_joint": 0.80,
+    "L_hip_joint": -0.498,
+    "L_knee_joint": 0.80,
+    "R_hip_joint": -0.498,
+    "R_knee_joint": 0.80,
   },
   joint_vel={".*": 0.0},
 )
@@ -126,9 +163,7 @@ FEET_ONLY_COLLISION = CollisionCfg(
 ##
 
 C1_ARTICULATION = EntityArticulationInfoCfg(
-  actuators=(
-    C1_ACTUATOR_RMDX8120,
-  ),
+  actuators=(C1_ACTUATOR_RMDX8120,),
   soft_joint_pos_limit_factor=0.9,
 )
 
@@ -147,15 +182,12 @@ def get_c1_robot_cfg() -> EntityCfg:
   )
 
 
-C1_ACTION_SCALE: dict[str, float] = {}
-for a in C1_ARTICULATION.actuators:
-  assert isinstance(a, BuiltinPositionActuatorCfg)
-  e = a.effort_limit
-  s = a.stiffness
-  names = a.target_names_expr
-  assert e is not None
-  for n in names:
-    C1_ACTION_SCALE[n] = 0.25 * e / s # Look into this
+# An action of 1 commands 25% of peak torque at rest (G1 rule). Uses the 120 N*m
+# peak, not the 110 N*m cap, so the scale (0.157 rad) is unchanged.
+C1_ACTION_SCALE: dict[str, float] = {
+  ".*_hip_joint": 0.25 * PEAK_TORQUE / STIFFNESS_RMDX8120,
+  ".*_knee_joint": 0.25 * PEAK_TORQUE / STIFFNESS_RMDX8120,
+}
 
 
 if __name__ == "__main__":
