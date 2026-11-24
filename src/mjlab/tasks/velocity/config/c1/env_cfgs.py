@@ -13,6 +13,7 @@ from mjlab.envs.mdp.actions import JointPositionActionCfg
 from mjlab.managers.event_manager import EventTermCfg
 from mjlab.managers.observation_manager import ObservationTermCfg
 from mjlab.managers.reward_manager import RewardTermCfg
+from mjlab.managers.termination_manager import TerminationTermCfg
 from mjlab.sensor import (
   ContactMatch,
   ContactSensorCfg,
@@ -89,9 +90,23 @@ def caltech_c1_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     num_slots=1,
     history_length=4,
   )
+  # Torso, thigh or shin touching the ground ends the episode (see terminations).
+  body_ground_cfg = ContactSensorCfg(
+    name="body_ground_contact",
+    primary=ContactMatch(
+      mode="body",
+      pattern=r"^(base_link|L_thigh_link|R_thigh_link|L_shin_link|R_shin_link)$",
+      entity="robot",
+    ),
+    secondary=ContactMatch(mode="body", pattern="terrain"),
+    fields=("found",),
+    reduce="none",
+    num_slots=1,
+  )
   cfg.scene.sensors = (cfg.scene.sensors or ()) + (
     feet_ground_cfg,
     self_collision_cfg,
+    body_ground_cfg,
   )
 
   # ---------------------------------------------------------------------------
@@ -229,6 +244,15 @@ def caltech_c1_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   cfg.events["foot_friction"].params["asset_cfg"].geom_names = foot_geoms
   cfg.events["base_com"].params["asset_cfg"].body_names = (base_body,)
   cfg.events["reset_base"].params["velocity_range"]["x"] = (-0.3, 0.3)
+  cfg.events["reset_robot_joints"].params["position_range"] = (-0.25, 0.25)
+  cfg.events["reset_robot_joints"].params["velocity_range"] = (-0.5, 0.5)
+
+  # Terminations: anything but a foot on the ground, or a NaN state.
+  cfg.terminations["body_contact"] = TerminationTermCfg(
+    func=mdp.illegal_contact,
+    params={"sensor_name": "body_ground_contact"},
+  )
+  cfg.terminations["nan"] = TerminationTermCfg(func=envs_mdp.nan_detection)
 
   # ---------------------------------------------------------------------------
   # Play mode: long episodes, clean observations, and randomized terrain resets.
