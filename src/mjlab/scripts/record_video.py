@@ -124,11 +124,11 @@ def report(name: str, values: list[float], limit: float, kind: str) -> None:
 
 
 print("\nconstraint headroom after settling (100% = touching the limit):")
-report(
-  "target rate (rad/s)",
-  act_rates,
-  C1_CONSTRAINTS["joint_target_rate"].params["limit"],
-  "max",
-)
+if act_rates:  # not constrained; reported for smoothness
+  t = torch.tensor(act_rates)
+  print(
+    f"  {'target rate (rad/s)':22s} peak {t.max().item():7.3f}"
+    f"  p99 {torch.quantile(t, 0.99).item():7.3f}  (no limit)"
+  )
 report("|sin(pitch)|", pitches, C1_CONSTRAINTS["base_pitch"].params["limit"], "max")
 report("air time (s)", air_times, C1_CONSTRAINTS["air_time_min"].params["limit"], "min")

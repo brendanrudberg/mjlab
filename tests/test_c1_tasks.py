@@ -59,8 +59,7 @@ def test_joint_target_rate_is_action_rate_in_rad_per_s():
       get_term=lambda name: term,
     ),
   )
-  limit = c1_constraints()["joint_target_rate"].params["limit"]
-  assert limit == NO_LOAD_SPEED
+  limit = NO_LOAD_SPEED
   rate = cstr.joint_target_rate(env, limit=limit) + limit
   expected = (cstr.action_rate(env, limit=0.0) * scale).float()
   torch.testing.assert_close(rate, expected)

@@ -1,7 +1,6 @@
 """The C1 constraint set, shared by the CaT task (as terminations), the
 penalized vanilla task (as penalties), and the evaluation scripts (as limits)."""
 
-from mjlab.asset_zoo.robots.caltech_c1.c1_constants import NO_LOAD_SPEED
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.rl.cat import ConstraintCfg
 from mjlab.tasks.velocity.mdp import constraints as cstr
@@ -19,13 +18,10 @@ def c1_constraints() -> dict[str, ConstraintCfg]:
     # Safety, soft. No torque constraint in phase 1 (load extraction): the
     # actuator effort limit is the only cap. Add cstr.joint_torque for phase 2.
     "joint_velocity": ConstraintCfg(cstr.joint_velocity, {"limit": 16}),
-    # The position target may not move faster than the X8-120 can turn at no
-    # load (16.5 rad/s); a faster target can't be followed. Replaces an
-    # action-rate limit of 120 /s (18.8 rad/s of target) that had no hardware
-    # basis.
-    "joint_target_rate": ConstraintCfg(
-      cstr.joint_target_rate, {"limit": NO_LOAD_SPEED}
-    ),
+    # No action-rate or target-rate constraint: with a PD actuator the target
+    # offset is the torque command, and the X8-120 does not limit how fast
+    # torque changes at the 50 Hz control rate. Smoothness is measured at
+    # evaluation instead (record_video reports the joint target rate).
     # Safety, hard.
     "upside_down": ConstraintCfg(cstr.upside_down, max_p=1.0),
     # Style, soft. 0.3 = |sin(pitch)| ~ 17.5 degrees.
