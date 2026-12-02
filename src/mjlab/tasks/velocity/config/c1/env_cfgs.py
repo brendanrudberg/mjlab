@@ -31,7 +31,7 @@ from mjlab.tasks.velocity import mdp
 from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
 from mjlab.tasks.velocity.velocity_env_cfg import make_velocity_env_cfg
 
-from .constraints_cfg import c1_constraints
+from .constraints_cfg import c1_constraints, c1_hardware_constraints
 
 BASE_BODY = "base_link"
 FOOT_SITES = ("left_foot_contact", "right_foot_contact")
@@ -282,8 +282,16 @@ def caltech_c1_flat_hw_penalty_env_cfg(play: bool = False) -> ManagerBasedRlEnvC
 # against CaT. Built on the CaT task, so the robot, sim, observations, actions,
 # commands, curriculum, events and terminations are shared by construction; only
 # the rewards (and the self-contact sensor one of them reads) differ. Reproduces
-# the planar-base setup of commit 128a851.
+# the planar-base setup of commit 128a851, plus the motor's continuous rating as a
+# penalty.
 # ---------------------------------------------------------------------------
+# delta peaks at max_p = 0.25, so at weight 1 the largest per-step penalty
+# equals the largest share of tracking reward CaT can take away. Set per run with
+# --env.rewards.constraint-penalty.weight (penalized) or
+# --env.rewards.hardware-penalty.weight (vanilla).
+PENALTY_WEIGHT = 1.0
+
+
 SELF_COLLISION_SENSOR = ContactSensorCfg(
   name="self_collision",
   primary=ContactMatch(mode="subtree", pattern=BASE_BODY, entity="robot"),
@@ -335,10 +343,16 @@ def vanilla_shaped_rewards() -> dict[str, RewardTermCfg]:
 
 
 def caltech_c1_flat_vanilla_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-  """Flat C1 task with reward shaping in place of CaT's tracking-only reward."""
+  """Flat C1 task with reward shaping in place of CaT's tracking-only reward,
+  plus the motor's continuous rating as a penalty (as in the penalized task)."""
   cfg = caltech_c1_flat_env_cfg(play=play)
   cfg.scene.sensors = (cfg.scene.sensors or ()) + (SELF_COLLISION_SENSOR,)
   cfg.rewards = vanilla_shaped_rewards()
+  cfg.rewards["hardware_penalty"] = RewardTermCfg(
+    func=cat_penalty,
+    weight=-PENALTY_WEIGHT,
+    params={"constraints": c1_hardware_constraints()},
+  )
   return cfg
 
 
@@ -350,10 +364,6 @@ def caltech_c1_flat_vanilla_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
 # cut short. Hard constraints are left out: upside_down can't trigger before the
 # 35 degree fell_over termination does.
 # ---------------------------------------------------------------------------
-# delta peaks at max_p = 0.25, so at weight 1 the largest per-step penalty
-# equals the largest share of tracking reward CaT can take away. Sweep with
-# --env.rewards.constraint-penalty.weight.
-PENALTY_WEIGHT = 1.0
 
 
 def caltech_c1_flat_penalized_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:

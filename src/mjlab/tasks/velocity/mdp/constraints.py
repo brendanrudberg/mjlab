@@ -70,6 +70,51 @@ def joint_target_rate(
   return torch.abs(am.action - am.prev_action) * term.scale / env.step_dt - limit
 
 
+class RunningRms:
+  """Running RMS of each joint's motor torque or speed, beyond `limit`.
+
+  A motor's continuous ratings (rated torque, rated speed) bound sustained RMS
+  values, not instantaneous ones, so short peaks above them are fine. Keeps an
+  exponential moving average of x^2 with time constant `window` seconds and
+  returns sqrt(average) - limit per joint. The average starts at zero each
+  episode (a cool motor), so the first seconds of an episode cost little.
+
+  Called once per step, either inside the env step (as a reward term) or after
+  it (by the CaT runner, after auto-reset), so a new episode is detected by the
+  episode counter not increasing rather than by it being zero."""
+
+  def __init__(self):
+    self.mean_sq: torch.Tensor | None = None
+    self.last_len: torch.Tensor | None = None
+
+  def __call__(
+    self,
+    env,
+    quantity: str,
+    limit: float,
+    window: float = 2.0,
+    asset_cfg: SceneEntityCfg = _ROBOT,
+  ) -> torch.Tensor:
+    asset: Entity = env.scene[asset_cfg.name]
+    if quantity == "torque":
+      x = asset.data.actuator_force
+    elif quantity == "speed":
+      x = asset.data.joint_vel
+    else:
+      raise ValueError(f"quantity must be 'torque' or 'speed', got {quantity!r}")
+    sq = torch.square(x)
+    length = env.episode_length_buf
+    if self.mean_sq is None or self.last_len is None:
+      self.mean_sq = torch.zeros_like(sq)
+      self.last_len = length.clone()
+    new_ep = (length <= self.last_len).unsqueeze(1)
+    self.mean_sq = torch.where(new_ep, torch.zeros_like(sq), self.mean_sq)
+    alpha = min(env.step_dt / window, 1.0)
+    self.mean_sq = (1.0 - alpha) * self.mean_sq + alpha * sq
+    self.last_len = length.clone()
+    return torch.sqrt(self.mean_sq) - limit
+
+
 def foot_slip(
   env,
   sensor_name: str,

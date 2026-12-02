@@ -1,11 +1,21 @@
 """The C1 constraint set, shared by the CaT task (as terminations), the
 penalized vanilla task (as penalties), and the evaluation scripts (as limits)."""
 
+from mjlab.asset_zoo.robots.caltech_c1.c1_constants import RATED_SPEED, RATED_TORQUE
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.rl.cat import ConstraintCfg
 from mjlab.tasks.velocity.mdp import constraints as cstr
 
 FEET = "feet_ground_contact"
+
+
+# The motor's continuous rating, applied to every method: as CaT constraints,
+# and as penalties in both vanilla tasks.
+HARDWARE = ("rms_torque", "rms_speed")
+
+
+def c1_hardware_constraints() -> dict[str, ConstraintCfg]:
+  return {k: c for k, c in c1_constraints().items() if k in HARDWARE}
 
 
 def c1_constraints() -> dict[str, ConstraintCfg]:
@@ -15,9 +25,16 @@ def c1_constraints() -> dict[str, ConstraintCfg]:
   max_p 1.0 = hard; soft ones ramp from p = 0.05 up to max_p over ~1000
   iterations."""
   return {
-    # Safety, soft. No torque constraint in phase 1 (load extraction): the
-    # actuator effort limit is the only cap. Add cstr.joint_torque for phase 2.
+    # Safety, soft. Peak torque is enforced by the X8-120 speed-torque model
+    # itself; these keep each joint within the motor's continuous rating, the
+    # rated point (43 N*m, 127 RPM), as a running RMS over a 2 s window.
     "joint_velocity": ConstraintCfg(cstr.joint_velocity, {"limit": 16}),
+    "rms_torque": ConstraintCfg(
+      cstr.RunningRms(), {"quantity": "torque", "limit": RATED_TORQUE}
+    ),
+    "rms_speed": ConstraintCfg(
+      cstr.RunningRms(), {"quantity": "speed", "limit": RATED_SPEED}
+    ),
     # No action-rate or target-rate constraint: with a PD actuator the target
     # offset is the torque command, and the X8-120 does not limit how fast
     # torque changes at the 50 Hz control rate. Smoothness is measured at

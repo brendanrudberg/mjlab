@@ -65,6 +65,8 @@ if isinstance(obs, tuple):
 cmds, vxs, falls = [], [], 0
 # Per-step peaks for comparing against the CaT constraint limits.
 act_rates, pitches, air_times = [], [], []
+# Per-step joint torque and speed, for RMS against the motor's continuous rating.
+torques, speeds = [], []
 feet: ContactSensor = base.scene[FEET]
 with torch.inference_mode():
   for _ in range(steps):
@@ -85,6 +87,8 @@ with torch.inference_mode():
       touchdown = feet.compute_first_contact(dt=base.step_dt)[0]
       assert feet.data.last_air_time is not None
       air_times += feet.data.last_air_time[0][touchdown].tolist()
+      torques.append(robot.data.actuator_force[0].clone())
+      speeds.append(robot.data.joint_vel[0].clone())
 
 env.close()  # flushes and saves the video
 print(f"saved to {out_dir}")
@@ -132,3 +136,20 @@ if act_rates:  # not constrained; reported for smoothness
   )
 report("|sin(pitch)|", pitches, C1_CONSTRAINTS["base_pitch"].params["limit"], "max")
 report("air time (s)", air_times, C1_CONSTRAINTS["air_time_min"].params["limit"], "min")
+
+
+def report_rms(name: str, samples: list[torch.Tensor], limit: float) -> None:
+  """RMS over all settled steps for the worst joint, against a continuous
+  rating. Training limits a 2 s running RMS, which can briefly exceed this."""
+  if not samples:
+    print(f"  {name:22s} no samples")
+    return
+  rms = torch.stack(samples).square().mean(dim=0).sqrt()
+  worst = rms.max().item()
+  print(
+    f"  {name:22s} worst joint {worst:7.3f}  limit {limit:7.3f}  ({worst / limit:.0%})"
+  )
+
+
+report_rms("RMS torque (N*m)", torques, C1_CONSTRAINTS["rms_torque"].params["limit"])
+report_rms("RMS speed (rad/s)", speeds, C1_CONSTRAINTS["rms_speed"].params["limit"])
