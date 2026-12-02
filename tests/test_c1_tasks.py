@@ -1,13 +1,22 @@
 """The C1 methods compared in the paper must differ only where intended."""
 
+from types import SimpleNamespace
+
 import pytest
+import torch
 import yaml
 
+from mjlab.asset_zoo.robots.caltech_c1.c1_constants import NO_LOAD_SPEED
+from mjlab.envs.mdp.actions.actions import BaseAction
+from mjlab.rl.cat import cat_penalty
+from mjlab.tasks.velocity.config.c1.constraints_cfg import c1_constraints
 from mjlab.tasks.velocity.config.c1.env_cfgs import (
   SELF_COLLISION_SENSOR,
   caltech_c1_flat_env_cfg,
+  caltech_c1_flat_penalized_env_cfg,
   caltech_c1_flat_vanilla_env_cfg,
 )
+from mjlab.tasks.velocity.mdp import constraints as cstr
 
 
 @pytest.mark.parametrize("play", [False, True])
@@ -24,3 +33,34 @@ def test_vanilla_matches_cat_except_rewards(play):
   # Compare as train.py records the config in params/env.yaml. Dataclass ==
   # would compare the per-call lambdas in the robot cfg by identity.
   assert yaml.dump(vanilla) == yaml.dump(cat)
+
+
+@pytest.mark.parametrize("play", [False, True])
+def test_penalized_is_cat_plus_soft_constraint_penalty(play):
+  cat = caltech_c1_flat_env_cfg(play=play)
+  penalized = caltech_c1_flat_penalized_env_cfg(play=play)
+
+  term = penalized.rewards.pop("constraint_penalty")
+  assert term.func is cat_penalty and term.weight < 0
+  soft = {k for k, c in c1_constraints().items() if c.max_p < 1.0}
+  assert set(term.params["constraints"]) == soft
+  assert yaml.dump(penalized) == yaml.dump(cat)
+
+
+def test_joint_target_rate_is_action_rate_in_rad_per_s():
+  scale, dt = 0.157, 0.02
+  term = BaseAction.__new__(BaseAction)
+  term._scale = scale
+  env = SimpleNamespace(
+    step_dt=dt,
+    action_manager=SimpleNamespace(
+      action=torch.tensor([[1.0, -0.5]]),
+      prev_action=torch.tensor([[0.0, 0.5]]),
+      get_term=lambda name: term,
+    ),
+  )
+  limit = c1_constraints()["joint_target_rate"].params["limit"]
+  assert limit == NO_LOAD_SPEED
+  rate = cstr.joint_target_rate(env, limit=limit) + limit
+  expected = (cstr.action_rate(env, limit=0.0) * scale).float()
+  torch.testing.assert_close(rate, expected)

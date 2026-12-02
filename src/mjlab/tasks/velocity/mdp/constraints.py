@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from mjlab.envs.mdp.actions.actions import BaseAction
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 
 if TYPE_CHECKING:
@@ -54,6 +55,19 @@ def joint_acceleration(
 def action_rate(env, limit: float) -> torch.Tensor:
   am = env.action_manager
   return torch.abs(am.action - am.prev_action) / env.step_dt - limit
+
+
+def joint_target_rate(
+  env, limit: float, action_name: str = "joint_pos"
+) -> torch.Tensor:
+  """How fast each joint's position target moves, in rad/s, beyond `limit`.
+
+  The same quantity as action_rate, but scaled from policy units to radians so
+  the limit can be a motor speed."""
+  am = env.action_manager
+  term = am.get_term(action_name)
+  assert isinstance(term, BaseAction)
+  return torch.abs(am.action - am.prev_action) * term.scale / env.step_dt - limit
 
 
 def foot_slip(

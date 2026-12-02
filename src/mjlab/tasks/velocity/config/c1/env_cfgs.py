@@ -4,8 +4,8 @@ Starts from mjlab's shared velocity task and overrides C1-specific settings.
 The main task trains with Constraints as Terminations (CaT): velocity tracking is
 the only reward, and gait/safety behavior comes from the constraints registered in
 c1/__init__.py. The vanilla baseline at the end of this file is the same task with
-reward shaping instead; tests/test_c1_tasks.py checks that rewards are all that
-differ.
+reward shaping instead, and the penalized task turns CaT's soft constraints into
+reward penalties; tests/test_c1_tasks.py checks that rewards are all that differ.
 """
 
 import math
@@ -18,6 +18,7 @@ from mjlab.envs.mdp.actions import JointPositionActionCfg
 from mjlab.managers.event_manager import EventTermCfg
 from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.termination_manager import TerminationTermCfg
+from mjlab.rl.cat import cat_penalty
 from mjlab.sensor import (
   ContactMatch,
   ContactSensorCfg,
@@ -29,6 +30,8 @@ from mjlab.sensor import (
 from mjlab.tasks.velocity import mdp
 from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
 from mjlab.tasks.velocity.velocity_env_cfg import make_velocity_env_cfg
+
+from .constraints_cfg import c1_constraints
 
 BASE_BODY = "base_link"
 FOOT_SITES = ("left_foot_contact", "right_foot_contact")
@@ -336,4 +339,30 @@ def caltech_c1_flat_vanilla_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   cfg = caltech_c1_flat_env_cfg(play=play)
   cfg.scene.sensors = (cfg.scene.sensors or ()) + (SELF_COLLISION_SENSOR,)
   cfg.rewards = vanilla_shaped_rewards()
+  return cfg
+
+
+# ---------------------------------------------------------------------------
+# Penalized vanilla: the CaT task with each soft constraint as a penalty instead
+# of a termination. Same tracking reward, same limits, same violation
+# normalization and ramp (cat_penalty runs CaT's own computation); the reward
+# drops by weight * delta instead of being scaled by (1 - delta) and the return
+# cut short. Hard constraints are left out: upside_down can't trigger before the
+# 35 degree fell_over termination does.
+# ---------------------------------------------------------------------------
+# delta peaks at max_p = 0.25, so at weight 1 the largest per-step penalty
+# equals the largest share of tracking reward CaT can take away. Sweep with
+# --env.rewards.constraint-penalty.weight.
+PENALTY_WEIGHT = 1.0
+
+
+def caltech_c1_flat_penalized_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Flat C1 task with CaT's soft constraints as reward penalties."""
+  cfg = caltech_c1_flat_env_cfg(play=play)
+  soft = {k: c for k, c in c1_constraints().items() if c.max_p < 1.0}
+  cfg.rewards["constraint_penalty"] = RewardTermCfg(
+    func=cat_penalty,
+    weight=-PENALTY_WEIGHT,
+    params={"constraints": soft},
+  )
   return cfg

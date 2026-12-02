@@ -90,6 +90,34 @@ class CaT:
     return delta
 
 
+class cat_penalty:
+  """Reward term: CaT's per-step violation, for use as a penalty.
+
+  Computes exactly what CaT computes (the same violation normalization and the
+  same max_p ramp), so a task with this term at weight -w and no CaT runner
+  differs from CaT only in how the violation is used: subtracted from the
+  reward instead of scaling it down and cutting off the return. Pass soft
+  constraints only; hard ones belong in the termination manager.
+  """
+
+  def __init__(self, cfg: Any, env: Any):
+    params = cfg.params
+    self.cat = CaT(
+      params["constraints"],
+      device=env.device,
+      **params.get("cat_kwargs", {}),
+    )
+
+  def __call__(
+    self,
+    env: Any,
+    constraints: dict[str, ConstraintCfg],
+    cat_kwargs: dict[str, Any] | None = None,
+  ) -> torch.Tensor:
+    del constraints, cat_kwargs  # bound in __init__
+    return self.cat.compute(env)
+
+
 class CaTVecEnvWrapper:
   """Wraps an RslRlVecEnvWrapper and adds extras["cat_delta"] every step."""
 

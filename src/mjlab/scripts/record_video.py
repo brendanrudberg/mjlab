@@ -78,7 +78,8 @@ with torch.inference_mode():
       vxs.append(robot.data.root_link_lin_vel_w[0, 0].item())
       # Same quantities the constraints measure (see mdp/constraints.py).
       am = base.action_manager
-      rate = (am.action - am.prev_action).abs() / base.step_dt
+      scale = am.get_term("joint_pos").scale  # type: ignore[attr-defined]
+      rate = (am.action - am.prev_action).abs() * scale / base.step_dt
       act_rates.append(rate[0].max().item())
       pitches.append(robot.data.projected_gravity_b[0, 0].abs().item())
       touchdown = feet.compute_first_contact(dt=base.step_dt)[0]
@@ -124,7 +125,10 @@ def report(name: str, values: list[float], limit: float, kind: str) -> None:
 
 print("\nconstraint headroom after settling (100% = touching the limit):")
 report(
-  "action_rate (1/s)", act_rates, C1_CONSTRAINTS["action_rate"].params["limit"], "max"
+  "target rate (rad/s)",
+  act_rates,
+  C1_CONSTRAINTS["joint_target_rate"].params["limit"],
+  "max",
 )
 report("|sin(pitch)|", pitches, C1_CONSTRAINTS["base_pitch"].params["limit"], "max")
 report("air time (s)", air_times, C1_CONSTRAINTS["air_time_min"].params["limit"], "min")
