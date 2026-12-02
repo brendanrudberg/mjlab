@@ -386,6 +386,7 @@ def soft_landing(
       cost = cost * active
   return cost
 
+
 class forward_step:
   """Pay a touchdown only if it lands past the furthest previous touchdown
   (along the command direction) and is the opposite foot from the last paid one."""
@@ -452,6 +453,7 @@ class forward_step:
     self.init[env_ids] = False
     self.last[env_ids] = -1
 
+
 class swing_foot_forward:
   """While exactly one foot is on the ground, pay the swing foot's velocity
   along the command direction. Backward swing is negative, so pumping nets zero."""
@@ -492,6 +494,7 @@ class swing_foot_forward:
       env_ids = slice(None)
     self.fresh[env_ids] = True
 
+
 class track_smoothed_linear_velocity:
   """Track the commanded forward speed using an exponential moving average of
   world-frame base vx, so oscillating in place averages to zero and earns nothing."""
@@ -520,6 +523,7 @@ class track_smoothed_linear_velocity:
       env_ids = slice(None)
     self.avg_vx[env_ids] = 0.0
 
+
 def gait_contact(
   env: ManagerBasedRlEnv,
   sensor_name: str,
@@ -539,6 +543,7 @@ def gait_contact(
   match = (in_contact == stance).float().mean(dim=1)  # 0, 0.5 or 1
   active = (torch.abs(command[:, 0]) > command_threshold).float()
   return match * active
+
 
 class variable_posture:
   """Penalize deviation from default pose with speed-dependent tolerance.
