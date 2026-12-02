@@ -1,0 +1,27 @@
+# Shared by entropy_sweep.sh and final_runs.sh: train one C1 run, then score it.
+# Expects SWEEP, ITERS and LOGS in the environment.
+#   job <method> <entropy> <seed>
+# Run folder: <timestamp>_<SWEEP>_<method>_ent<entropy>_s<seed>.
+
+job() {
+  local method=$1 entropy=$2 seed=$3 task
+  case $method in
+    cat) task=Mjlab-Velocity-Flat-C1 ;;
+    vanilla) task=Mjlab-Velocity-Flat-C1-Vanilla ;;
+    penalized) task=Mjlab-Velocity-Flat-C1-Penalized ;;
+    *) echo "unknown method $method" >&2; return 1 ;;
+  esac
+  local name="${SWEEP}_${method}_ent${entropy}_s${seed}"
+  echo "$(date +%H:%M) start $name"
+  # The last checkpoint written is model_<max_iterations - 1>.
+  uv run train "$task" --agent.max-iterations $((ITERS + 1)) \
+    --agent.run-name "$name" --agent.seed "$seed" \
+    --agent.algorithm.entropy-coef "$entropy" --agent.logger tensorboard \
+    > "logs/$SWEEP/$name.train.log" 2>&1 || { echo "FAILED train $name"; return 0; }
+  local dir
+  dir=$(ls -d "$LOGS"/*_"$name" | tail -1)
+  uv run src/mjlab/scripts/sweep_eval.py eval "$dir" --iter "$ITERS" \
+    > "logs/$SWEEP/$name.eval.log" 2>&1 || { echo "FAILED eval $name"; return 0; }
+  echo "$(date +%H:%M) done  $(tail -1 "logs/$SWEEP/$name.eval.log")"
+}
+export -f job

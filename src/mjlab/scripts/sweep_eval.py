@@ -1,24 +1,31 @@
-"""Score the runs of a C1 hyperparameter sweep and pick each method's setting.
+"""Score C1 runs and pick each method's setting.
 
 Usage:
   uv run src/mjlab/scripts/sweep_eval.py eval <run_dir> --iter N
-  uv run src/mjlab/scripts/sweep_eval.py summary <sweep_name> --iter N
+  uv run src/mjlab/scripts/sweep_eval.py summary <name> --iter N
 
-`eval` scores one run's checkpoint model_<N>.pt and writes
-<run_dir>/sweep_eval_<N>.json (skipped if it exists). `summary` collects every
-run under logs/rsl_rl/c1_velocity whose folder name contains <sweep_name>,
-groups runs by method and swept value, and applies the selection rule.
+`eval` evaluates one run's checkpoint model_<N>.pt on every command in CMDS and
+writes <run_dir>/sweep_eval_<N>.json (skipped if it exists). `summary` collects
+every run under logs/rsl_rl/c1_velocity whose folder name contains <name>
+(all methods together), scores them, and applies the selection rule.
 
-Selection rule, fixed before the first sweep (2026-12-02):
-  Each run is evaluated at its final checkpoint on fixed forward commands
-  CMDS, ENVS robots per command for STEPS steps each (deterministic policy, play
-  config, first second after every reset excluded; see compare_policies.py).
-    tracking error = mean over commands of mean |vx - cmd|, each command
+Scoring and selection rule, fixed before any sweep results (2026-12-02):
+  Evaluation: each run's final checkpoint on fixed forward commands CMDS, ENVS
+  robots per command for STEPS steps each (deterministic policy, play config,
+  first second after every reset excluded; see compare_policies.py).
+  Scored commands: a run's top forward speed is its highest mean actual speed at
+  any positive command, and its top backward speed its most negative mean speed
+  at any negative command. The scored commands are those in CMDS between the
+  most negative top backward speed and the highest top forward speed reached by
+  any run in the summary, so every run is scored on the same commands and
+  commands no method can reach don't decide the result.
+    tracking error = mean over scored commands of mean |vx - cmd|, each command
                      weighted equally
-    fall rate      = falls / (ENVS * number of commands), i.e. falls per robot
-                     per 10 s run
+    fall rate      = falls / (ENVS * number of scored commands), i.e. falls per
+                     robot per 10 s run
   A setting's scores are the means over its seeds. Settings with a fall rate of
-  1% or more are ineligible; among the rest, the lowest tracking error wins.
+  1% or more are ineligible, and the lowest tracking error among the rest wins.
+  If no setting of a method is eligible, its lowest fall rate wins.
 """
 
 import argparse
@@ -29,7 +36,8 @@ from pathlib import Path
 
 import yaml
 
-CMDS = [-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+# -2 to 5 m/s in 0.5 m/s steps: the curriculum's full command range.
+CMDS = [x / 2 for x in range(-4, 11)]
 ENVS = 64
 STEPS = 500  # 10 s
 MAX_FALL_RATE = 0.01
@@ -62,56 +70,107 @@ def evaluate_run(run_dir: Path, iteration: int) -> dict:
   ckpt = run_dir / f"model_{iteration}.pt"
   assert ckpt.exists(), f"missing {ckpt}"
   result = _load_compare_policies().evaluate(ckpt, CMDS, ENVS, STEPS)["results"]
-  errs = [result[c]["err"] for c in CMDS]
-  falls = sum(result[c]["falls"] for c in CMDS)
-  score = {
+  keys = ("vx", "err", "falls", "hip_rms", "knee_rms", "vel_pk", "cot")
+  record = {
     **run_info(run_dir),
     "run": run_dir.name,
     "iteration": iteration,
-    "tracking_error": sum(errs) / len(errs),
-    "fall_rate": falls / (ENVS * len(CMDS)),
-    "per_command": {
-      str(c): {k: result[c][k] for k in ("vx", "err", "falls", "hip_rms", "knee_rms")}
-      for c in CMDS
-    },
+    "envs": ENVS,
+    "steps": STEPS,
+    "per_command": {str(c): {k: result[c][k] for k in keys} for c in CMDS},
   }
-  out.write_text(json.dumps(score, indent=1))
-  return score
+  out.write_text(json.dumps(record, indent=1))
+  return record
 
 
-def summary(sweep: str, iteration: int) -> None:
-  runs = sorted(d for d in LOG_ROOT.iterdir() if sweep in d.name and d.is_dir())
-  scores = []
+def top_speeds(record: dict) -> tuple[float, float]:
+  """(top backward, top forward) mean speed a run reached at any command."""
+  per = {float(c): v["vx"] for c, v in record["per_command"].items()}
+  back = min((vx for c, vx in per.items() if c < 0), default=0.0)
+  fwd = max((vx for c, vx in per.items() if c > 0), default=0.0)
+  return back, fwd
+
+
+def scored_commands(records: list[dict]) -> list[float]:
+  speeds = [top_speeds(r) for r in records]
+  lo = min(b for b, _ in speeds)
+  hi = max(f for _, f in speeds)
+  return [c for c in CMDS if lo <= c <= hi]
+
+
+def score(record: dict, cmds: list[float]) -> tuple[float, float]:
+  """(tracking error, fall rate) of one run on the scored commands."""
+  per = {float(c): v for c, v in record["per_command"].items()}
+  err = sum(per[c]["err"] for c in cmds) / len(cmds)
+  falls = sum(per[c]["falls"] for c in cmds) / (record["envs"] * len(cmds))
+  return err, falls
+
+
+def select(settings: dict[float, tuple[float, float]]) -> float:
+  """The winning value among {value: (tracking error, fall rate)}."""
+  eligible = {v: s for v, s in settings.items() if s[1] < MAX_FALL_RATE}
+  if eligible:
+    return min(eligible, key=lambda v: eligible[v][0])
+  return min(settings, key=lambda v: settings[v][1])
+
+
+def summary(name: str, iteration: int) -> None:
+  runs = sorted(d for d in LOG_ROOT.iterdir() if name in d.name and d.is_dir())
+  records = []
   for d in runs:
     f = d / f"sweep_eval_{iteration}.json"
     if f.exists():
-      scores.append(json.loads(f.read_text()))
+      records.append(json.loads(f.read_text()))
     else:
-      print(f"not evaluated yet: {d.name}")
-  groups: dict[tuple[str, float], list[dict]] = {}
-  for s in scores:
-    groups.setdefault((s["method"], s["entropy"]), []).append(s)
+      print(f"not evaluated: {d.name}")
+  if not records:
+    print("nothing to summarize")
+    return
 
-  print(f"\n{sweep} at iteration {iteration}")
-  print(f"{'method':10s} {'entropy':>8s} {'seeds':>5s} {'err':>7s} {'falls':>7s}")
-  best: dict[str, tuple[float, float]] = {}
-  for (method, entropy), group in sorted(groups.items()):
-    err = sum(s["tracking_error"] for s in group) / len(group)
-    fall = sum(s["fall_rate"] for s in group) / len(group)
-    eligible = fall < MAX_FALL_RATE
-    mark = "" if eligible else "  (falls >= 1%)"
-    print(f"{method:10s} {entropy:8g} {len(group):5d} {err:7.3f} {fall:7.1%}{mark}")
-    if eligible and (method not in best or err < best[method][1]):
-      best[method] = (entropy, err)
+  cmds = scored_commands(records)
+  print(f"\n{name} at iteration {iteration}: {len(records)} runs")
+  for r in records:
+    back, fwd = top_speeds(r)
+    print(f"  {r['run']}: top speeds {back:+.2f} / {fwd:+.2f} m/s")
+  print(f"scored commands: {cmds[0]:+.1f} to {cmds[-1]:+.1f} m/s ({len(cmds)})")
+
+  groups: dict[tuple[str, float], list[tuple[float, float]]] = {}
+  for r in records:
+    groups.setdefault((r["method"], r["entropy"]), []).append(score(r, cmds))
+  table: dict[str, dict[float, tuple[float, float]]] = {}
+  print(f"\n{'method':10s} {'entropy':>8s} {'seeds':>5s} {'err':>7s} {'falls':>7s}")
+  for (method, entropy), scores in sorted(groups.items()):
+    err = sum(s[0] for s in scores) / len(scores)
+    fall = sum(s[1] for s in scores) / len(scores)
+    table.setdefault(method, {})[entropy] = (err, fall)
+    mark = "" if fall < MAX_FALL_RATE else "  (falls >= 1%)"
+    print(f"{method:10s} {entropy:8g} {len(scores):5d} {err:7.3f} {fall:7.1%}{mark}")
+
+  winners = {}
   print()
-  for method in sorted({m for m, _ in groups}):
-    if method in best:
-      entropy, err = best[method]
-      print(f"winner {method}: entropy {entropy:g} (tracking error {err:.3f} m/s)")
-    else:
-      print(f"winner {method}: none eligible (every setting falls >= 1%)")
-  out = LOG_ROOT / f"{sweep}_summary_{iteration}.yaml"
-  out.write_text(yaml.safe_dump({"scores": scores, "winners": best}))
+  for method, settings in sorted(table.items()):
+    best = select(settings)
+    err, fall = settings[best]
+    note = "" if fall < MAX_FALL_RATE else " (none eligible: lowest fall rate)"
+    print(
+      f"winner {method}: entropy {best:g}, error {err:.3f} m/s, falls {fall:.1%}{note}"
+    )
+    winners[method] = {"entropy": best, "tracking_error": err, "fall_rate": fall}
+  out = LOG_ROOT / f"{name}_summary_{iteration}.yaml"
+  out.write_text(
+    yaml.safe_dump(
+      {
+        "scored_commands": cmds,
+        "winners": winners,
+        "settings": {
+          m: {
+            float(e): {"tracking_error": s[0], "fall_rate": s[1]} for e, s in v.items()
+          }
+          for m, v in table.items()
+        },
+      }
+    )
+  )
   print(f"\nsaved {out}")
 
 
@@ -122,16 +181,15 @@ def main() -> None:
   p_eval.add_argument("run_dir", type=Path)
   p_eval.add_argument("--iter", type=int, required=True)
   p_sum = sub.add_parser("summary")
-  p_sum.add_argument("sweep")
+  p_sum.add_argument("name")
   p_sum.add_argument("--iter", type=int, required=True)
   args = parser.parse_args()
   if args.cmd == "eval":
-    s = evaluate_run(args.run_dir, args.iter)
-    print(
-      f"{s['run']}: error {s['tracking_error']:.3f} m/s, falls {s['fall_rate']:.1%}"
-    )
+    r = evaluate_run(args.run_dir, args.iter)
+    back, fwd = top_speeds(r)
+    print(f"{r['run']}: top speeds {back:+.2f} / {fwd:+.2f} m/s")
   else:
-    summary(args.sweep, args.iter)
+    summary(args.name, args.iter)
 
 
 if __name__ == "__main__":
