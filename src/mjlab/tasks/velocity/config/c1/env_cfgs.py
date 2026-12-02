@@ -1,10 +1,11 @@
 """Caltech C1 velocity environment configurations.
 
 Starts from mjlab's shared velocity task and overrides C1-specific settings.
-Training uses Constraints as Terminations (CaT): velocity tracking is the only
-reward, and gait/safety behavior comes from the constraints registered in
-c1/__init__.py. Earlier reward-shaping setups (gait clock, forward_step, pose,
-upright) are in git history.
+The main task trains with Constraints as Terminations (CaT): velocity tracking is
+the only reward, and gait/safety behavior comes from the constraints registered in
+c1/__init__.py. The vanilla baseline at the end of this file is the same task with
+reward shaping instead; tests/test_c1_tasks.py checks that rewards are all that
+differ.
 """
 
 import math
@@ -270,4 +271,69 @@ def caltech_c1_flat_hw_penalty_env_cfg(play: bool = False) -> ManagerBasedRlEnvC
     weight=JOINT_SPEED_MARGIN_WEIGHT,
     params={"rated_speed": RATED_SPEED, "start_fraction": 0.8},
   )
+  return cfg
+
+
+# ---------------------------------------------------------------------------
+# Vanilla baseline: PPO with reward shaping and no constraints, for comparison
+# against CaT. Built on the CaT task, so the robot, sim, observations, actions,
+# commands, curriculum, events and terminations are shared by construction; only
+# the rewards (and the self-contact sensor one of them reads) differ. Reproduces
+# the planar-base setup of commit 128a851.
+# ---------------------------------------------------------------------------
+SELF_COLLISION_SENSOR = ContactSensorCfg(
+  name="self_collision",
+  primary=ContactMatch(mode="subtree", pattern=BASE_BODY, entity="robot"),
+  secondary=ContactMatch(mode="subtree", pattern=BASE_BODY, entity="robot"),
+  fields=("found", "force"),
+  reduce="none",
+  num_slots=1,
+  history_length=4,
+)
+
+
+def vanilla_shaped_rewards() -> dict[str, RewardTermCfg]:
+  """The shared velocity task's reward set with the C1 overrides."""
+  rewards = make_velocity_env_cfg().rewards
+
+  # Task: track forward speed (Gaussian kernel on a moving average); no yaw.
+  rewards.pop("track_angular_velocity", None)
+  weight = rewards.pop("track_linear_velocity").weight
+  rewards["track_smoothed_linear_velocity"] = RewardTermCfg(
+    func=mdp.track_smoothed_linear_velocity,
+    weight=weight,
+    params={"command_name": "twist", "std": 0.5, "alpha": 0.025, "kernel": "gaussian"},
+  )
+
+  # Posture and stability.
+  rewards["upright"].weight = 0.3
+  rewards["upright"].params["asset_cfg"].body_names = (BASE_BODY,)
+  rewards["body_ang_vel"].weight = -0.05
+  rewards["body_ang_vel"].params["asset_cfg"].body_names = (BASE_BODY,)
+  rewards["pose"].weight = 0.2
+  rewards["pose"].params["std_standing"] = {".*": 0.05}
+  rewards["pose"].params["std_walking"] = {r".*hip.*": 0.3, r".*knee.*": 0.35}
+  rewards["pose"].params["std_running"] = {r".*hip.*": 0.5, r".*knee.*": 0.6}
+  rewards.pop("angular_momentum", None)
+
+  # Gait and ground contact.
+  rewards.pop("air_time", None)
+  for name in ("foot_clearance", "foot_slip"):
+    rewards[name].params["asset_cfg"].site_names = FOOT_SITES
+  rewards["foot_slip"].weight = -1.0
+
+  # Regularization (dof_pos_limits and action_rate_l2 keep the shared defaults).
+  rewards["self_collisions"] = RewardTermCfg(
+    func=mdp.self_collision_cost,
+    weight=-1.0,
+    params={"sensor_name": SELF_COLLISION_SENSOR.name, "force_threshold": 10.0},
+  )
+  return rewards
+
+
+def caltech_c1_flat_vanilla_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Flat C1 task with reward shaping in place of CaT's tracking-only reward."""
+  cfg = caltech_c1_flat_env_cfg(play=play)
+  cfg.scene.sensors = (cfg.scene.sensors or ()) + (SELF_COLLISION_SENSOR,)
+  cfg.rewards = vanilla_shaped_rewards()
   return cfg

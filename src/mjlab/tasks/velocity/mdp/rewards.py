@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import torch
@@ -504,6 +504,9 @@ class track_smoothed_linear_velocity:
   the commanded speed or faster.
   For |cmd| <= min_command the ratio is ill-defined, so it falls back to
   exp(-avg_vx^2 / std^2), which rewards standing still.
+
+  kernel="gaussian" instead returns exp(-(cmd - avg_vx)^2 / std^2) at every
+  command, the form the reward-shaped (vanilla) C1 baseline trains with.
   """
 
   def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRlEnv):
@@ -516,6 +519,7 @@ class track_smoothed_linear_velocity:
     std: float = 0.5,
     alpha: float = 0.025,
     min_command: float = 0.1,
+    kernel: Literal["progress", "gaussian"] = "progress",
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
   ) -> torch.Tensor:
     asset: Entity = env.scene[asset_cfg.name]
@@ -524,6 +528,8 @@ class track_smoothed_linear_velocity:
     vx = asset.data.root_link_lin_vel_w[:, 0]
     self.avg_vx = (1.0 - alpha) * self.avg_vx + alpha * vx
     cmd = command[:, 0]
+    if kernel == "gaussian":
+      return torch.exp(-torch.square(cmd - self.avg_vx) / std**2)
     moving = torch.abs(cmd) > min_command
     safe_cmd = torch.where(moving, cmd, torch.ones_like(cmd))
     ratio = self.avg_vx / safe_cmd

@@ -8,6 +8,7 @@ from .env_cfgs import (
   MOTOR_HEAT_WEIGHT,
   caltech_c1_flat_env_cfg,
   caltech_c1_flat_hw_penalty_env_cfg,
+  caltech_c1_flat_vanilla_env_cfg,
   caltech_c1_rough_env_cfg,
 )
 from .rl_cfg import caltech_c1_ppo_runner_cfg
@@ -98,4 +99,22 @@ register_mjlab_task(
   play_env_cfg=caltech_c1_flat_hw_penalty_env_cfg(play=True),
   rl_cfg=_hw_penalty_rl_cfg(),
   runner_cls=C1CaTRunner,
+)
+
+
+# Vanilla baseline for the CaT comparison: the same task trained with reward
+# shaping and plain PPO (no constraints). Entropy 0.01 as in planar-base 128a851;
+# at CaT's 0.05 it collapsed once commands reached 5 m/s.
+def _vanilla_rl_cfg():
+  cfg = caltech_c1_ppo_runner_cfg(entropy_coef=0.01)
+  cfg.run_name = "vanilla"  # log folder <timestamp>_vanilla
+  return cfg
+
+
+register_mjlab_task(
+  task_id="Mjlab-Velocity-Flat-C1-Vanilla",
+  env_cfg=caltech_c1_flat_vanilla_env_cfg(),
+  play_env_cfg=caltech_c1_flat_vanilla_env_cfg(play=True),
+  rl_cfg=_vanilla_rl_cfg(),
+  runner_cls=VelocityOnPolicyRunner,
 )
