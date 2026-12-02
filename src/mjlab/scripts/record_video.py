@@ -6,6 +6,7 @@ from pathlib import Path
 import torch
 
 import mjlab.tasks  # noqa: F401  (populates the task registry)
+from mjlab.asset_zoo.robots.caltech_c1.c1_constants import RATED_SPEED, RATED_TORQUE
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 from mjlab.sensor import ContactSensor
@@ -67,6 +68,8 @@ cmds, vxs, falls = [], [], 0
 act_rates, pitches, air_times = [], [], []
 # Per-step joint torque and speed, for RMS against the motor's continuous rating.
 torques, speeds = [], []
+overload = base.event_manager.get_term_cfg("motor_overload").func
+cut_back_steps = 0
 feet: ContactSensor = base.scene[FEET]
 with torch.inference_mode():
   for _ in range(steps):
@@ -89,6 +92,7 @@ with torch.inference_mode():
       air_times += feet.data.last_air_time[0][touchdown].tolist()
       torques.append(robot.data.actuator_force[0].clone())
       speeds.append(robot.data.joint_vel[0].clone())
+      cut_back_steps += int(overload.cut_back[0].any())
 
 env.close()  # flushes and saves the video
 print(f"saved to {out_dir}")
@@ -140,7 +144,8 @@ report("air time (s)", air_times, C1_CONSTRAINTS["air_time_min"].params["limit"]
 
 def report_rms(name: str, samples: list[torch.Tensor], limit: float) -> None:
   """RMS over all settled steps for the worst joint, against a continuous
-  rating. Training limits a 2 s running RMS, which can briefly exceed this."""
+  rating. The overload model acts on a 2 s running RMS, which can briefly
+  exceed the rating before the cut-back brings it down."""
   if not samples:
     print(f"  {name:22s} no samples")
     return
@@ -151,5 +156,9 @@ def report_rms(name: str, samples: list[torch.Tensor], limit: float) -> None:
   )
 
 
-report_rms("RMS torque (N*m)", torques, C1_CONSTRAINTS["rms_torque"].params["limit"])
-report_rms("RMS speed (rad/s)", speeds, C1_CONSTRAINTS["rms_speed"].params["limit"])
+print("\nmotor ratings (enforced by the overload model, not by constraints):")
+report_rms("RMS torque (N*m)", torques, RATED_TORQUE)
+report_rms("RMS speed (rad/s)", speeds, RATED_SPEED)
+if torques:
+  share = cut_back_steps / len(torques)
+  print(f"  {'cut back to rating':22s} {share:.0%} of steps (any motor)")

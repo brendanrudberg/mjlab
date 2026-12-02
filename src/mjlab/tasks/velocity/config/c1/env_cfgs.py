@@ -16,6 +16,7 @@ from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs import mdp as envs_mdp
 from mjlab.envs.mdp.actions import JointPositionActionCfg
 from mjlab.managers.event_manager import EventTermCfg
+from mjlab.managers.observation_manager import ObservationTermCfg
 from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.termination_manager import TerminationTermCfg
 from mjlab.rl.cat import cat_penalty
@@ -29,9 +30,10 @@ from mjlab.sensor import (
 )
 from mjlab.tasks.velocity import mdp
 from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
+from mjlab.tasks.velocity.mdp.motor_overload import MotorOverload, motor_load
 from mjlab.tasks.velocity.velocity_env_cfg import make_velocity_env_cfg
 
-from .constraints_cfg import c1_constraints, c1_hardware_constraints
+from .constraints_cfg import c1_constraints
 
 BASE_BODY = "base_link"
 FOOT_SITES = ("left_foot_contact", "right_foot_contact")
@@ -124,6 +126,11 @@ def caltech_c1_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
       if sensor_name in imu_replacements:
         term.func = imu_replacements[sensor_name]
         term.params = {}
+  # Each motor's running RMS torque over its rating (see Motor overload below).
+  for group in ("actor", "critic"):
+    cfg.observations[group].terms["motor_load"] = ObservationTermCfg(
+      func=motor_load, params={"rated_torque": RATED_TORQUE}
+    )
 
   # ---------------------------------------------------------------------------
   # Commands: planar forward motion only.
@@ -149,6 +156,14 @@ def caltech_c1_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   cfg.events["reset_base"].params["velocity_range"]["x"] = (-0.3, 0.3)
   cfg.events["reset_robot_joints"].params["position_range"] = (-0.25, 0.25)
   cfg.events["reset_robot_joints"].params["velocity_range"] = (-0.5, 0.5)
+  # Motor overload: like the X8-120's driver, cut a motor's torque cap back to
+  # its 43 N*m continuous rating while its running RMS torque (2 s window) is
+  # above it. Part of the robot, so every method trains against the same limit.
+  cfg.events["motor_overload"] = EventTermCfg(
+    func=MotorOverload,
+    mode="step",
+    params={"rated_torque": RATED_TORQUE, "window": 2.0},
+  )
   cfg.terminations["body_contact"] = TerminationTermCfg(
     func=mdp.illegal_contact,
     params={"sensor_name": "body_ground_contact"},
@@ -282,13 +297,11 @@ def caltech_c1_flat_hw_penalty_env_cfg(play: bool = False) -> ManagerBasedRlEnvC
 # against CaT. Built on the CaT task, so the robot, sim, observations, actions,
 # commands, curriculum, events and terminations are shared by construction; only
 # the rewards (and the self-contact sensor one of them reads) differ. Reproduces
-# the planar-base setup of commit 128a851, plus the motor's continuous rating as a
-# penalty.
+# the planar-base setup of commit 128a851.
 # ---------------------------------------------------------------------------
 # delta peaks at max_p = 0.25, so at weight 1 the largest per-step penalty
-# equals the largest share of tracking reward CaT can take away. Set per run with
-# --env.rewards.constraint-penalty.weight (penalized) or
-# --env.rewards.hardware-penalty.weight (vanilla).
+# equals the largest share of tracking reward CaT can take away. Sweep with
+# --env.rewards.constraint-penalty.weight.
 PENALTY_WEIGHT = 1.0
 
 
@@ -343,16 +356,10 @@ def vanilla_shaped_rewards() -> dict[str, RewardTermCfg]:
 
 
 def caltech_c1_flat_vanilla_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-  """Flat C1 task with reward shaping in place of CaT's tracking-only reward,
-  plus the motor's continuous rating as a penalty (as in the penalized task)."""
+  """Flat C1 task with reward shaping in place of CaT's tracking-only reward."""
   cfg = caltech_c1_flat_env_cfg(play=play)
   cfg.scene.sensors = (cfg.scene.sensors or ()) + (SELF_COLLISION_SENSOR,)
   cfg.rewards = vanilla_shaped_rewards()
-  cfg.rewards["hardware_penalty"] = RewardTermCfg(
-    func=cat_penalty,
-    weight=-PENALTY_WEIGHT,
-    params={"constraints": c1_hardware_constraints()},
-  )
   return cfg
 
 
