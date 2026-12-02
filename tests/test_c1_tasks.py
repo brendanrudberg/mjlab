@@ -30,6 +30,8 @@ def test_vanilla_matches_cat_except_rewards(play):
   cat = caltech_c1_flat_env_cfg(play=play)
   vanilla = caltech_c1_flat_vanilla_env_cfg(play=play)
 
+  # No method has an action-rate term.
+  assert "action_rate_l2" not in vanilla.rewards
   # The intended differences: the reward set and the sensor one reward reads.
   assert vanilla.rewards != cat.rewards
   assert vanilla.scene.sensors[-1] == SELF_COLLISION_SENSOR

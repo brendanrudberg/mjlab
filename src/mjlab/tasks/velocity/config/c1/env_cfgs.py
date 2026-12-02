@@ -338,7 +338,10 @@ def vanilla_shaped_rewards() -> dict[str, RewardTermCfg]:
     rewards[name].params["asset_cfg"].site_names = FOOT_SITES
   rewards["foot_slip"].weight = -1.0
 
-  # Regularization (dof_pos_limits and action_rate_l2 keep the shared defaults).
+  # Regularization. dof_pos_limits keeps the shared default. No action-rate
+  # term: no method has a rate limit or penalty (CaT's was dropped for lack of a
+  # hardware basis), so smoothness is measured at evaluation for all of them.
+  rewards.pop("action_rate_l2")
   rewards["self_collisions"] = RewardTermCfg(
     func=mdp.self_collision_cost,
     weight=-1.0,
