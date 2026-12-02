@@ -4,11 +4,11 @@ from mjlab.tasks.velocity.rl import VelocityOnPolicyRunner
 
 from .constraints_cfg import C1_CONSTRAINTS as C1_CONSTRAINTS
 from .constraints_cfg import FEET as FEET
+from .constraints_cfg import c1_constraints
 from .env_cfgs import (
   MOTOR_HEAT_WEIGHT,
   caltech_c1_flat_env_cfg,
   caltech_c1_flat_hw_penalty_env_cfg,
-  caltech_c1_flat_penalized_env_cfg,
   caltech_c1_flat_vanilla_env_cfg,
   caltech_c1_rough_env_cfg,
 )
@@ -68,8 +68,19 @@ register_mjlab_task(
 )
 
 
-# Penalized vanilla: CaT's soft constraints as reward penalties, plain PPO. Only
-# how the constraints are enforced differs from Mjlab-Velocity-Flat-C1.
+# Penalized vanilla: CaT's task and soft constraints, computed at the same point
+# in the step with the same normalization and ramp, but subtracted from the
+# reward (w * delta) instead of used as terminations. Only the runner differs
+# from Mjlab-Velocity-Flat-C1. delta peaks at max_p = 0.25, so at w = 1 the
+# largest per-step penalty equals the largest share of the tracking reward CaT
+# can take away.
+PENALTY_WEIGHT = 1.0
+C1_SOFT_CONSTRAINTS = {k: c for k, c in c1_constraints().items() if c.max_p < 1.0}
+C1PenaltyRunner = make_cat_runner(
+  VelocityOnPolicyRunner, C1_SOFT_CONSTRAINTS, penalty_weight=PENALTY_WEIGHT
+)
+
+
 def _penalized_rl_cfg():
   cfg = caltech_c1_ppo_runner_cfg()
   cfg.run_name = "penalized"  # log folder <timestamp>_penalized
@@ -78,8 +89,8 @@ def _penalized_rl_cfg():
 
 register_mjlab_task(
   task_id="Mjlab-Velocity-Flat-C1-Penalized",
-  env_cfg=caltech_c1_flat_penalized_env_cfg(),
-  play_env_cfg=caltech_c1_flat_penalized_env_cfg(play=True),
+  env_cfg=caltech_c1_flat_env_cfg(),
+  play_env_cfg=caltech_c1_flat_env_cfg(play=True),
   rl_cfg=_penalized_rl_cfg(),
-  runner_cls=VelocityOnPolicyRunner,
+  runner_cls=C1PenaltyRunner,
 )

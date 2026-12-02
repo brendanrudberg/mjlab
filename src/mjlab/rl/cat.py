@@ -90,45 +90,27 @@ class CaT:
     return delta
 
 
-class cat_penalty:
-  """Reward term: CaT's per-step violation, for use as a penalty.
-
-  Computes exactly what CaT computes (the same violation normalization and the
-  same max_p ramp), so a task with this term at weight -w and no CaT runner
-  differs from CaT only in how the violation is used: subtracted from the
-  reward instead of scaling it down and cutting off the return. Pass soft
-  constraints only; hard ones belong in the termination manager.
-  """
-
-  def __init__(self, cfg: Any, env: Any):
-    params = cfg.params
-    self.cat = CaT(
-      params["constraints"],
-      device=env.device,
-      **params.get("cat_kwargs", {}),
-    )
-
-  def __call__(
-    self,
-    env: Any,
-    constraints: dict[str, ConstraintCfg],
-    cat_kwargs: dict[str, Any] | None = None,
-  ) -> torch.Tensor:
-    del constraints, cat_kwargs  # bound in __init__
-    return self.cat.compute(env)
-
-
 class CaTVecEnvWrapper:
-  """Wraps an RslRlVecEnvWrapper and adds extras["cat_delta"] every step."""
+  """Wraps an RslRlVecEnvWrapper and adds CaT's delta to extras every step:
+  as extras["cat_delta"] (CaT), or, with a penalty weight w, as
+  extras["cat_penalty"] = w * delta, scaled by the env step like the rewards."""
 
-  def __init__(self, env: RslRlVecEnvWrapper, cat: CaT):
+  def __init__(
+    self, env: RslRlVecEnvWrapper, cat: CaT, penalty_weight: float | None = None
+  ):
     object.__setattr__(self, "_env", env)
     object.__setattr__(self, "_cat", cat)
+    object.__setattr__(self, "_penalty_weight", penalty_weight)
 
   def step(self, actions: torch.Tensor):
     obs, rew, dones, extras = self._env.step(actions)
-    delta = self._cat.compute(self._env.unwrapped)
-    extras["cat_delta"] = delta
+    base = self._env.unwrapped
+    delta = self._cat.compute(base)
+    if self._penalty_weight is None:
+      extras["cat_delta"] = delta
+    else:
+      dt = base.step_dt if base.cfg.scale_rewards_by_dt else 1.0
+      extras["cat_penalty"] = self._penalty_weight * delta * dt
     log = extras.setdefault("log", {})
     for name, probs in self._cat.last_probs.items():
       log[f"Constraint_violation/{name}"] = (probs > 0).float().mean()
@@ -148,7 +130,8 @@ class CaTVecEnvWrapper:
 
 
 class CaTPPO(PPO):
-  """PPO that applies CaT's reward scaling and fractional dones."""
+  """PPO that applies CaT's reward scaling and fractional dones, or, in
+  penalty mode, subtracts the penalty from the reward and leaves dones alone."""
 
   def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
@@ -156,6 +139,9 @@ class CaTPPO(PPO):
     self.storage.dones = self.storage.dones.float()
 
   def process_env_step(self, obs, rewards, dones, extras) -> None:
+    penalty = extras.get("cat_penalty")
+    if penalty is not None:
+      rewards = rewards - penalty.to(rewards.device)
     delta = extras.get("cat_delta")
     if delta is not None:
       delta = delta.to(rewards.device)
@@ -167,17 +153,26 @@ class CaTPPO(PPO):
 def make_cat_runner(
   base_runner_cls: type[OnPolicyRunner],
   constraints: dict[str, ConstraintCfg],
+  penalty_weight: float | None = None,
   **cat_kwargs,
 ):
-  """Return a runner class that trains with CaT. Use as runner_cls when registering a task."""
+  """Return a runner class that trains with CaT. Use as runner_cls when registering a task.
+
+  With penalty_weight w, the same constraints, computed at the same point in
+  the step with the same normalization and ramp, are instead subtracted from
+  the reward as w * delta (the penalty baseline). Pass soft constraints only in
+  that mode; a penalty can't stand in for a hard constraint."""
 
   class CaTRunner(base_runner_cls):
     def __init__(self, env, train_cfg: dict, log_dir=None, device="cpu", **kwargs):
       train_cfg["algorithm"]["class_name"] = "mjlab.rl.cat:CaTPPO"
       env = CaTVecEnvWrapper(
-        env, CaT(constraints, device=env.unwrapped.device, **cat_kwargs)
+        env,
+        CaT(constraints, device=env.unwrapped.device, **cat_kwargs),
+        penalty_weight,
       )
       super().__init__(env, train_cfg, log_dir, device, **kwargs)
 
-  CaTRunner.__name__ = f"CaT{base_runner_cls.__name__}"
+  prefix = "CaT" if penalty_weight is None else "CaTPenalty"
+  CaTRunner.__name__ = f"{prefix}{base_runner_cls.__name__}"
   return CaTRunner

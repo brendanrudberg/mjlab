@@ -6,14 +6,19 @@ import pytest
 import torch
 import yaml
 
+import mjlab.tasks  # noqa: F401  (populates the task registry)
 from mjlab.asset_zoo.robots.caltech_c1.c1_constants import NO_LOAD_SPEED
 from mjlab.envs.mdp.actions.actions import BaseAction
-from mjlab.rl.cat import cat_penalty
+from mjlab.tasks.registry import load_env_cfg, load_runner_cls
+from mjlab.tasks.velocity.config.c1 import (
+  C1_SOFT_CONSTRAINTS,
+  PENALTY_WEIGHT,
+  C1PenaltyRunner,
+)
 from mjlab.tasks.velocity.config.c1.constraints_cfg import c1_constraints
 from mjlab.tasks.velocity.config.c1.env_cfgs import (
   SELF_COLLISION_SENSOR,
   caltech_c1_flat_env_cfg,
-  caltech_c1_flat_penalized_env_cfg,
   caltech_c1_flat_vanilla_env_cfg,
 )
 from mjlab.tasks.velocity.mdp import constraints as cstr
@@ -37,15 +42,15 @@ def test_vanilla_matches_cat_except_rewards(play):
 
 
 @pytest.mark.parametrize("play", [False, True])
-def test_penalized_is_cat_plus_soft_constraint_penalty(play):
-  cat = caltech_c1_flat_env_cfg(play=play)
-  penalized = caltech_c1_flat_penalized_env_cfg(play=play)
-
-  term = penalized.rewards.pop("constraint_penalty")
-  assert term.func is cat_penalty and term.weight < 0
-  soft = {k for k, c in c1_constraints().items() if c.max_p < 1.0}
-  assert set(term.params["constraints"]) == soft
+def test_penalized_env_is_cat_env(play):
+  # Penalized differs from CaT only in its runner, which subtracts CaT's soft
+  # constraint violations from the reward instead of terminating on them.
+  cat = load_env_cfg("Mjlab-Velocity-Flat-C1", play=play)
+  penalized = load_env_cfg("Mjlab-Velocity-Flat-C1-Penalized", play=play)
   assert yaml.dump(penalized) == yaml.dump(cat)
+  assert load_runner_cls("Mjlab-Velocity-Flat-C1-Penalized") is C1PenaltyRunner
+  soft = {k for k, c in c1_constraints().items() if c.max_p < 1.0}
+  assert set(C1_SOFT_CONSTRAINTS) == soft and PENALTY_WEIGHT == 1.0
 
 
 def test_joint_target_rate_is_action_rate_in_rad_per_s():
