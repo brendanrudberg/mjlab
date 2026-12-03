@@ -26,7 +26,7 @@ Columns:
 
 import argparse
 import csv
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -36,10 +36,12 @@ import mjlab.tasks  # noqa: F401  (populates the task registry)
 from mjlab.asset_zoo.robots.caltech_c1 import c1_constants as c1
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
+from mjlab.rl.cat import CaT
 from mjlab.sensor import ContactSensor
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, load_runner_cls
 from mjlab.tasks.velocity.config.c1 import FEET
 from mjlab.tasks.velocity.config.c1.checkpoint_actuation import apply_trained_actuation
+from mjlab.tasks.velocity.config.c1.constraints_cfg import c1_constraints
 from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
 
 TASK = "Mjlab-Velocity-Flat-C1"
@@ -53,6 +55,39 @@ def available_torque(demand: torch.Tensor, vel: torch.Tensor) -> torch.Tensor:
   curve = c1.VOLTAGE_LINE_STALL_TORQUE * (1.0 - vel.abs() / c1.NO_LOAD_SPEED)
   driving = demand * vel > 0
   return torch.where(driving, curve.clamp(0.0, c1.TORQUE_CAP), c1.TORQUE_CAP)
+
+
+@dataclass
+class GaitCounts:
+  """Per-step counts collected in evaluate(), settled steps only."""
+
+  viol: dict[str, int]
+  """Steps violating each CaT constraint."""
+  n: int = 0
+  flight: int = 0
+  """Steps with both feet in the air."""
+  swing: tuple[list[torch.Tensor], list[torch.Tensor]] = field(
+    default_factory=lambda: ([], [])
+  )
+  """Swing times at touchdown, left and right foot."""
+
+
+def gait_stats(gait: GaitCounts) -> dict:
+  """Constraint violation shares, flight share and swing-time symmetry."""
+  n = max(gait.n, 1)
+  swing = [torch.cat(s) if s else torch.empty(0) for s in gait.swing]
+  means = [float(s.mean()) if s.numel() else float("nan") for s in swing]
+  left, right = means
+  return {
+    "violations": {k: v / n for k, v in gait.viol.items()},
+    "flight": gait.flight / n,
+    "swing_l": left,
+    "swing_r": right,
+    # Symmetry index of mean swing time: 0 = symmetric, 0.2 = 20% apart.
+    "swing_si": abs(left - right) / (0.5 * (left + right))
+    if left + right > 0
+    else float("nan"),
+  }
 
 
 def evaluate(ckpt: Path, cmds: list[float], envs: int, steps: int) -> dict:
@@ -76,6 +111,10 @@ def evaluate(ckpt: Path, cmds: list[float], envs: int, steps: int) -> dict:
   base = env.unwrapped
   robot = base.scene["robot"]
   feet: ContactSensor = base.scene[FEET]
+  # CaT's constraints, evaluated for every method exactly as CaT's training
+  # logs them (Constraint_violation/<name>): a step violates a constraint when
+  # its value is above zero.
+  constraints = CaT(c1_constraints(), device=DEVICE)
   names = robot.joint_names
   act_perm = [robot.actuator_names.index(n) for n in names]
   kp_list, kd_list = trained.joint_gains(names)
@@ -153,12 +192,27 @@ def evaluate(ckpt: Path, cmds: list[float], envs: int, steps: int) -> dict:
       prev=None,
     )
     falls = 0
+    # Per control step, settled steps only: constraint violations, both feet in
+    # the air, and each foot's swing time at touchdown.
+    gait = GaitCounts(viol=dict.fromkeys(constraints.constraints, 0))
     with torch.inference_mode():
       obs = env.reset()
       obs = obs[0] if isinstance(obs, tuple) else obs
       for _ in range(steps):
         obs, _, dones, _ = env.step(policy(obs))
         falls += int(dones.sum())
+        constraints.compute(base)
+        settled = base.episode_length_buf >= settle_steps
+        if settled.any():
+          gait.n += int(settled.sum())
+          for cname, probs in constraints.last_probs.items():
+            gait.viol[cname] += int((probs > 0)[settled].sum())
+          assert feet.data.found is not None and feet.data.last_air_time is not None
+          airborne = ~(feet.data.found > 0).any(dim=1)
+          gait.flight += int(airborne[settled].sum())
+          touchdown = feet.compute_first_contact(dt=base.step_dt) & settled[:, None]
+          for f in (0, 1):
+            gait.swing[f].append(feet.data.last_air_time[touchdown[:, f], f])
     n = max(rec["n"], 1)
     rms = (rec["tau_sq"] / n).sqrt()
     sat = rec["sat"] / n
@@ -172,6 +226,7 @@ def evaluate(ckpt: Path, cmds: list[float], envs: int, steps: int) -> dict:
       "falls": falls,
       "td": (td_l, td_r),
       "balance": min(td_l, td_r) / max(td_l, td_r, 1),
+      **gait_stats(gait),
       "foot_p99": float(torch.quantile(foot_f, 0.99)) / weight,
       "td_vz": float(td_vz.median()) if td_vz.numel() else float("nan"),
       "acc_p99": float(torch.quantile(acc, 0.99)),

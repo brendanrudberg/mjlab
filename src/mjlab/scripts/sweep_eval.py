@@ -26,6 +26,12 @@ Scoring and selection rule, fixed before any sweep results (2026-12-02):
   A setting's scores are the means over its seeds. Settings with a fall rate of
   1% or more are ineligible, and the lowest tracking error among the rest wins.
   If no setting of a method is eligible, its lowest fall rate wins.
+
+Also reported, descriptively (not used for selection), on the scored commands:
+  the share of steps violating each of CaT's constraints (measured the same way
+  for every method, as CaT's training logs it), the share of steps with both
+  feet in the air (flight), the symmetry index of left vs right mean swing time
+  (|L - R| / mean; 0 = symmetric) and the touchdown balance (min / max count).
 """
 
 import argparse
@@ -70,7 +76,19 @@ def evaluate_run(run_dir: Path, iteration: int) -> dict:
   ckpt = run_dir / f"model_{iteration}.pt"
   assert ckpt.exists(), f"missing {ckpt}"
   result = _load_compare_policies().evaluate(ckpt, CMDS, ENVS, STEPS)["results"]
-  keys = ("vx", "err", "falls", "hip_rms", "knee_rms", "vel_pk", "cot")
+  keys = (
+    "vx",
+    "err",
+    "falls",
+    "hip_rms",
+    "knee_rms",
+    "vel_pk",
+    "cot",
+    "violations",
+    "flight",
+    "swing_si",
+    "balance",
+  )
   record = {
     **run_info(run_dir),
     "run": run_dir.name,
@@ -112,6 +130,37 @@ def select(settings: dict[float, tuple[float, float]]) -> float:
   if eligible:
     return min(eligible, key=lambda v: eligible[v][0])
   return min(settings, key=lambda v: settings[v][1])
+
+
+def _mean(values: list[float]) -> float:
+  values = [v for v in values if v == v]  # drop NaN (e.g. no steps at 0 m/s)
+  return sum(values) / len(values) if values else float("nan")
+
+
+def gait_table(records: list[dict], cmds: list[float]) -> dict[str, dict]:
+  """Per method: constraint violation shares, flight share and symmetry,
+  averaged over its runs and the scored commands. Descriptive; not part of the
+  selection rule."""
+  out: dict[str, dict] = {}
+  for method in sorted({r["method"] for r in records}):
+    rows = [
+      r["per_command"][str(c)]
+      for r in records
+      if r["method"] == method
+      for c in cmds
+      if "violations" in r["per_command"][str(c)]
+    ]
+    if not rows:
+      continue
+    out[method] = {
+      "flight": _mean([row["flight"] for row in rows]),
+      "swing_si": _mean([row["swing_si"] for row in rows]),
+      "balance": _mean([row["balance"] for row in rows]),
+      "violations": {
+        k: _mean([row["violations"][k] for row in rows]) for k in rows[0]["violations"]
+      },
+    }
+  return out
 
 
 def summary(name: str, iteration: int) -> None:
@@ -156,12 +205,25 @@ def summary(name: str, iteration: int) -> None:
       f"winner {method}: entropy {best:g}, error {err:.3f} m/s, falls {fall:.1%}{note}"
     )
     winners[method] = {"entropy": best, "tracking_error": err, "fall_rate": fall}
+  gait = gait_table(records, cmds)
+  if gait:
+    names = list(next(iter(gait.values()))["violations"])
+    print("\ngait and CaT constraint violations (share of steps), scored commands:")
+    print(
+      f"{'method':10s} {'flight':>7s} {'swingSI':>7s} {'L/R':>5s} " + " ".join(names)
+    )
+    for method, g in gait.items():
+      viol = " ".join(f"{g['violations'][k]:{len(k)}.1%}" for k in names)
+      print(
+        f"{method:10s} {g['flight']:7.1%} {g['swing_si']:7.2f} {g['balance']:5.2f} {viol}"
+      )
   out = LOG_ROOT / f"{name}_summary_{iteration}.yaml"
   out.write_text(
     yaml.safe_dump(
       {
         "scored_commands": cmds,
         "winners": winners,
+        "gait": gait,
         "settings": {
           m: {
             float(e): {"tracking_error": s[0], "fall_rate": s[1]} for e, s in v.items()

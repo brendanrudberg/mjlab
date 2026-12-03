@@ -17,7 +17,15 @@ def _record(top_fwd: float, top_back: float, err: float, falls: int) -> dict:
   per = {}
   for c in sweep_eval.CMDS:
     vx = min(c, top_fwd) if c >= 0 else max(c, top_back)
-    per[str(c)] = {"vx": vx, "err": abs(c - vx) + err, "falls": falls}
+    per[str(c)] = {
+      "vx": vx,
+      "err": abs(c - vx) + err,
+      "falls": falls,
+      "violations": {"base_pitch": 0.1 * err, "foot_slip": 0.0},
+      "flight": 0.5 if c >= 3.0 else 0.1,
+      "swing_si": float("nan") if c == 0.0 else 0.05,
+      "balance": 0.95,
+    }
   return {"envs": 64, "per_command": per}
 
 
@@ -68,3 +76,7 @@ def test_summary_writes_winners_for_final_runs(tmp_path, monkeypatch):
   assert out["winners"]["cat"]["entropy"] == 0.02
   assert out["winners"]["vanilla"]["entropy"] == 0.01
   assert out["scored_commands"][-1] == 3.5
+  # Gait stats: averaged over scored commands, NaN (no swings at 0 m/s) skipped.
+  assert out["gait"]["cat"]["swing_si"] == pytest.approx(0.05)
+  assert out["gait"]["cat"]["violations"]["base_pitch"] == pytest.approx(0.015)
+  assert 0.1 < out["gait"]["vanilla"]["flight"] < 0.5
