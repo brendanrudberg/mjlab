@@ -729,6 +729,119 @@ At 4096 envs the robot walked cleanly within 250 iterations.
   4096 for a fair comparison, tell Sergio.
 
 Installed Claude Code on the lab PC.
+
+**Evening, after the 4096-env fix (CaT branch).**
+- Robot walking within ~50 iterations ("working robot" 7f9ca15, "good
+  walking gait at 50 iterations" 42ed347). Cleaned up lint/type errors so
+  `make check` passes.
+- Policy ran well past its command: the progress reward clamp(v/cmd, 0, 1)
+  pays full reward for any overshoot. Changed to 1 - |v/cmd - 1| clipped to
+  [0, 1], which still pays 0 for standing.
+- `record_video.py` now prints commanded vs actual speed, falls, and how
+  close the policy gets to each constraint limit (0% violations can still
+  mean riding just under a limit).
+- For running: joint_velocity constraint 8 -> 16 rad/s (under the 16.5
+  no-load speed), disabled one_foot_contact so flight isn't penalized,
+  curriculum to 3.5 m/s. Ran at up to 2 m/s.
+- Gait stayed compact and crouched (knee never below 0.68 rad, foot never
+  behind the hip) with no constraint binding and std down to 0.09 by
+  iteration 1100: exploration died before the fast command stages. Entropy
+  0.01 -> 0.03; action_rate limit 80 -> 120 (it rode at 92-98% of 80, but
+  120 didn't make it faster).
+
+## 2026-11-20
+
+**Entropy 0.05.** 3.04 m/s at a 3.0 m/s command, vs 2.88 at 0.03, even
+though the stochastic training reward plateaued lower. Play command 3.5 m/s.
+
+**Backward commands.** Curriculum stages alternately widen backward and
+forward, (0.3, 1.0) to (-2.0, 3.5), later (-2.0, 5.0) to find the top speed
+under the motor curve. Reset vx (-0.3, 0.3). Found the shared config flips
+20% of commands to |vx| (rel_forward_envs), which overrode the backward
+commands in training and play; set it to 0.
+
+**Batch-max normalization flaw.** CaT divides each violation by the batch
+max, so one extreme env shrinks everyone else's termination probability:
+- air_time_max: one env holding a foot up for seconds let a one-legged hop
+  train through the constraint (violated ~90% of steps, terminating at
+  ~2-8%). Violation now saturates at the limit.
+- foot_slip: a skidding fall did the same (~0.3% mean termination). Dropped
+  it, then restored it with the violation capped at 0.5 m/s of slip.
+- Swing clearance lowered to 3 cm so the foot doesn't stop high and drop.
+
+**Gains back to the armature recipe** (kp 191.6, kd 12.2, action scale 0.157
+for both joints, as for the G1). The hand-tuned 1270/81, 550/22 were chosen
+while every run used 1 env. At iteration 1600 armature tracked as well or
+better with 22-35% less hip RMS torque (at or under the 43 N*m rating).
+
+**X8-120 motor model.** Actuators are now MuJoCo dcmotors in position mode on
+the datasheet speed-torque line (through rated 43 N*m at 127 RPM and no-load
+158 RPM, so 219 N*m extrapolated stall), capped at 110 N*m (120 peak minus
+margin). Back-EMF damping integrated implicitly; a torch-side PD was unstable.
+
+**Tools.**
+- `load_probe.py`: per-substep foot force, touchdown speed, base accel,
+  torque vs PD demand, joint speed/power, cost of transport, for design loads.
+- `compare_policies.py`: several checkpoints on the same fixed commands
+  (tracking, falls, L/R balance, impacts, RMS torque vs rating, saturation,
+  peak joint speed, CoT). `inertia_replay.py`: torque per gram of leg mass.
+- `checkpoint_actuation.py`: every eval tool reads each run's own gains and
+  action scale from params/env.yaml, so old checkpoints play correctly.
+- `standard_eval.sh` + `eval_report`: videos, probes, tables, figures at
+  -2 to 5 m/s for two runs at one iteration.
+- `record_video.py --cmd X` for fixed speeds.
+
+**Hardware penalty task** (`-HwPenalty`, run cat-hwpen0.1): CaT plus
+motor_heat = mean (torque/43)^2 and a quadratic joint speed penalty from 80%
+of the 13.3 rad/s rated speed, both weight -0.1.
+
+**Standard eval, iteration 3200, 64 envs** (CaT 382a362 vs hwpen0.1):
+- Both track within ~0.1-0.2 m/s from -1 to 3 m/s; top speed ~3.7 m/s at a
+  5 m/s command (error 1.3). Backward top ~-1.7 at -2. 1-3 falls total.
+- Hip RMS reaches 1.5-1.6x rating at 4-5 m/s; knee ~1.1x at low speeds.
+  Knee saturation 4-13%. Peak joint speed ~10-11.5 rad/s.
+- The 0.1 penalty cut hip RMS by only 2-4%.
+
+## 2026-11-22
+
+- Hardware penalties raised to 0.3 (hwpen0.3 run). 0.3 keeps the net reward
+  positive at full speed (heat ~1.55 vs tracking ~0.76); 0.5 would not.
+- eval_report figure fixes (overlapping labels, falls axis floor).
+
+## 2026-11-23
+
+**hwpen0.3 collapsed** at iteration 8063: value loss 1.8e25. The joint speed
+penalty was unbounded, so a one-step velocity spike from a contact glitch
+gave a reward around 1e12. Clamped the excess at 1.5x rated speed (max 4 per
+joint). Restarted.
+
+## 2026-11-24
+
+**Vanilla baseline brought in line with CaT** (planar-base branch), so that
+reward shaping vs constraints is the only difference:
+- Ported the X8-120 motor model, 4096 envs, pushes every 5-8 s (was 1-3 s),
+  solver/line-search iterations 50, the backward/forward curriculum to
+  (-2, 5) m/s, joint reset offsets, body-contact and NaN terminations.
+- `plot_motor.py`: envelope figure (motor_envelope.pdf).
+- **forward_step exploit at 4096 envs.** Flat 1.0 per touchdown at weight 50
+  was ~90% of the reward: ~16 steps/s and 1.9 m/s tracking error. Dropped.
+- Gait-clock run (c962268, gamma 0.99, entropy 0.01), iteration 3200, 1-env
+  video: tracked to 2 m/s, then stood still at 3-5 m/s commands (the fixed
+  0.8 s clock period). CaT at the same iteration reached 3.6-3.7 m/s.
+- Dropped the clock (CaT has none), matched gamma 0.996 and entropy 0.05 to
+  CaT (7329f49): policy std rose to 1.3 vs CaT's 0.6, and it fell
+  constantly at |cmd| >= 2 m/s.
+- Entropy back to 0.01 (128a851): no falls from -2 to 5 m/s and 5.29 m/s at
+  a 5 m/s command, faster than CaT, but overshooting at -2, -1, 4 and 5 m/s
+  (1-env, 20 s videos).
+
+Takeaway: the best entropy differs by method, and the comparison so far
+mixed branches, rewards, entropies and single seeds. That set up 12-02's
+rebuild onto one branch with a per-method entropy sweep.
+
+## 2026-11-25 to 2026-12-01
+
+Away. No runs.
 ## 2026-12-02
 
 Back after ~a week. Goal for today: set up a CaT vs vanilla comparison
