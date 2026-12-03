@@ -729,3 +729,65 @@ At 4096 envs the robot walked cleanly within 250 iterations.
   4096 for a fair comparison, tell Sergio.
 
 Installed Claude Code on the lab PC.
+## 2026-12-02
+
+Back after ~a week. Goal for today: set up a CaT vs vanilla comparison
+rigorous enough for the thesis/paper.
+
+**One branch.** CaT (`pilot/cat`) and vanilla (`planar-base`) had drifted 27
+files apart, so the pilot comparison differed in rewards, entropy, code and
+seed count, not just method. Merged everything onto `cat-vs-vanilla`:
+- Three tasks sharing one env config: `Mjlab-Velocity-Flat-C1` (CaT),
+  `-Vanilla` (shaped PPO), `-Penalized` (CaT's soft constraints as reward
+  penalties, w = 1, same delta computed in the same runner wrapper; dones
+  untouched). `tests/test_c1_tasks.py` checks they differ only in rewards or
+  runner.
+- Tagged and pushed the old branches: `pilot/planar-base` = 6aa460e,
+  `pilot/cat` = c4b517c. Installed pre-commit hooks.
+- Play mode command 1.5 m/s; added motor_envelope.pdf.
+
+**Fairness standard.** Equal tuning budget, best setting per method. Entropy
+is the swept knob (CaT may want more). w = 1 and CaT max_p 0.25 fixed,
+matched to each other.
+
+**Limits live in hardware only.** Removed every joint speed/rate limit that
+wasn't a motor fact:
+- Dropped the action-rate constraint (a hardware-based 28.7 rad/s version
+  wasn't intuitive) and `action_rate_l2` from shaped vanilla, so no method has
+  a rate term.
+- Dropped the 16 rad/s joint velocity constraint.
+- What remains: the X8-120 speed-torque envelope (110 N*m cap, 219 N*m stall /
+  16.55 rad/s no-load line) plus a new `MotorOverload` model. It keeps a 2 s
+  running mean of torque^2 per motor; while RMS > 43 N*m (rated, at 127 RPM)
+  that motor's torque cap drops to +-43 until it cools. The policy observes
+  the load (`motor_load`). Same for every method, unlike a penalty.
+- Open: MyActuator docs suggest the driver faults/stops rather than derating,
+  and the time constant is unknown. Keeping 2 s for now, framed as a
+  conservative host-side protection layer our controller enforces. Bench test
+  later: stall at fixed current, read temperature with command 0x9A.
+
+**Remaining reward difference.** Shaped vanilla tracks with a Gaussian
+(alpha 0.025, weight 2); CaT with the progress ratio (alpha 1, weight 1).
+Unavoidable in general, but CaT with the Gaussian might work: pilot on branch
+`cat-gaussian-pilot` (worktree `.worktrees/gauss`), started then stopped.
+
+**Evaluation, fixed before any results** (`sweep_eval.py`, `push_eval.py`):
+- Commands -2 to 5 m/s, 64 robots x 10 s each. Score only commands between
+  the top backward and top forward speed any run reaches.
+- Selection: settings with fall rate >= 1% ineligible; lowest tracking error
+  wins; if none eligible, lowest fall rate.
+- Also reported: CaT constraint violation shares (for every method), flight
+  share, L/R swing symmetry index.
+- Push test: commands 0/1/2 m/s, +-0.25/0.5/1.0/1.5 m/s pushes at 4 s, fall
+  and recovery (< 0.2 m/s error) within 3 s; largest push survived at 95%.
+
+**Runs.** Started sweep1, stopped it when the rate term was dropped. Started
+sweep2 (entropy 0.005-0.1, 2 seeds, 3500 iterations) and the Gaussian pilot;
+stopped all my runs (only mine) to keep the shared GPU free for my mentor's
+deadline. Deleted the 5 partial runs. Renamed old c1_velocity logs to
+`<time>_<method>_<commit>_ent<entropy>`, archived the 66 one-env runs.
+
+**Next (Friday, GPU permitting).** Smoke-test the eval scripts; Gaussian CaT
+pilot (1500 iters) alongside vanilla's sweep2; decide CaT's tracking reward;
+CaT + penalized sweep2; final runs: winning entropies, 5000 iterations, 5 new
+seeds (3-7), with push test.
