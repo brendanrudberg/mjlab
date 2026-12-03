@@ -1,5 +1,6 @@
 # Shared by entropy_sweep.sh and final_runs.sh: train one C1 run, then score it.
-# Expects SWEEP, ITERS and LOGS in the environment.
+# Expects SWEEP, ITERS and LOGS in the environment; PUSH_EVAL=1 also runs the
+# push-recovery test (push_eval.py).
 #   job <method> <entropy> <seed>
 # Run folder: <timestamp>_<SWEEP>_<method>_ent<entropy>_s<seed>.
 
@@ -22,6 +23,10 @@ job() {
   dir=$(ls -d "$LOGS"/*_"$name" | tail -1)
   uv run src/mjlab/scripts/sweep_eval.py eval "$dir" --iter "$ITERS" \
     > "logs/$SWEEP/$name.eval.log" 2>&1 || { echo "FAILED eval $name"; return 0; }
+  if [ "${PUSH_EVAL:-0}" = 1 ]; then
+    uv run src/mjlab/scripts/push_eval.py eval "$dir" --iter "$ITERS" \
+      > "logs/$SWEEP/$name.push.log" 2>&1 || echo "FAILED push eval $name"
+  fi
   echo "$(date +%H:%M) done  $(tail -1 "logs/$SWEEP/$name.eval.log")"
 }
 export -f job

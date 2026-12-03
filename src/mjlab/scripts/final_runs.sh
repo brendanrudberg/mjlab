@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Final C1 runs: every method at the entropy its sweep selected, on fresh seeds
-# (not the sweep's), trained longer, and scored with the same rule.
+# (not the sweep's), trained longer, scored with the same rule, and put through
+# the push-recovery test (push_eval.py).
 #
 # Usage (from the repo root), after the sweep's summary exists:
 #   SWEEP_SUMMARY=logs/rsl_rl/c1_velocity/sweep2_summary_3500.yaml \
@@ -17,6 +18,7 @@ PARALLEL=${PARALLEL:-5}
 METHODS=${METHODS:-"cat vanilla penalized"}
 SEEDS=${SEEDS:-"3 4 5 6 7"}
 export LOGS=logs/rsl_rl/c1_velocity
+export PUSH_EVAL=1  # the final comparison includes the push-recovery test
 mkdir -p "logs/$SWEEP"
 # shellcheck source=c1_job.sh
 source "$(dirname "$0")/c1_job.sh"
@@ -36,3 +38,4 @@ for seed in $SEEDS; do
 done | xargs -P "$PARALLEL" -L 1 bash -c 'job "$@"' _
 
 uv run src/mjlab/scripts/sweep_eval.py summary "$SWEEP" --iter "$ITERS"
+uv run src/mjlab/scripts/push_eval.py summary "$SWEEP" --iter "$ITERS"
