@@ -159,8 +159,11 @@ def gait_table(records: list[dict], cmds: list[float]) -> dict[str, dict]:
       "flight": _mean([row["flight"] for row in rows]),
       "swing_si": _mean([row["swing_si"] for row in rows]),
       "balance": _mean([row["balance"] for row in rows]),
+      # Runs evaluated before a constraint existed lack its key; average over
+      # the runs that have it.
       "violations": {
-        k: _mean([row["violations"][k] for row in rows]) for k in rows[0]["violations"]
+        k: _mean([row["violations"][k] for row in rows if k in row["violations"]])
+        for k in dict.fromkeys(k for row in rows for k in row["violations"])
       },
     }
   return out
@@ -210,13 +213,15 @@ def summary(name: str, iteration: int) -> None:
     winners[method] = {"entropy": best, "tracking_error": err, "fall_rate": fall}
   gait = gait_table(records, cmds)
   if gait:
-    names = list(next(iter(gait.values()))["violations"])
+    names = list(dict.fromkeys(k for g in gait.values() for k in g["violations"]))
     print("\ngait and CaT constraint violations (share of steps), scored commands:")
     print(
       f"{'method':10s} {'flight':>7s} {'swingSI':>7s} {'L/R':>5s} " + " ".join(names)
     )
     for method, g in gait.items():
-      viol = " ".join(f"{g['violations'][k]:{len(k)}.1%}" for k in names)
+      viol = " ".join(
+        f"{g['violations'].get(k, float('nan')):{len(k)}.1%}" for k in names
+      )
       print(
         f"{method:10s} {g['flight']:7.1%} {g['swing_si']:7.2f} {g['balance']:5.2f} {viol}"
       )

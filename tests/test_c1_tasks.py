@@ -78,5 +78,8 @@ def test_motor_limits_live_only_in_the_hardware_model():
   assert cfg.events["motor_overload"].func is MotorOverload
   for group in ("actor", "critic"):
     assert cfg.observations[group].terms["motor_load"].func is motor_load
-  speed_or_torque = {cstr.joint_velocity, cstr.joint_torque, cstr.action_rate}
+  # Joint speed and torque limits are hardware only. The action-rate
+  # constraint is a smoothness limit from CaT's own set (2026-12-06), not a
+  # motor limit.
+  speed_or_torque = {cstr.joint_velocity, cstr.joint_torque}
   assert not speed_or_torque & {c.func for c in c1_constraints().values()}

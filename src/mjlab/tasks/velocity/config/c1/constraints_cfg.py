@@ -19,10 +19,10 @@ def c1_constraints() -> dict[str, ConstraintCfg]:
     # model, identical for every method. The X8-120 speed-torque curve caps
     # peak torque and driving speed, and the overload event (env_cfgs.py) cuts
     # torque back to the 43 N*m rating under sustained load.
-    # No action-rate or target-rate constraint: with a PD actuator the target
-    # offset is the torque command, and the X8-120 does not limit how fast
-    # torque changes at the 50 Hz control rate. Smoothness is measured at
-    # evaluation instead (record_video reports the joint target rate).
+    # Action rate, soft (CaT paper's constraint set; limit from the 11-20 runs).
+    # Without it CaT learned bang-bang targets that kept the motors in overload
+    # cut-back (2026-12-05 pilots).
+    "action_rate": ConstraintCfg(cstr.action_rate, {"limit": 120.0}),
     # Safety, hard.
     "upside_down": ConstraintCfg(cstr.upside_down, max_p=1.0),
     # Style, soft. 0.3 = |sin(pitch)| ~ 17.5 degrees.
