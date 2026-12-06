@@ -90,6 +90,12 @@ def gait_stats(gait: GaitCounts) -> dict:
   }
 
 
+def _p99(x: torch.Tensor) -> float:
+  """99th percentile; NaN when there are no samples (every robot fell within
+  the skipped first second of each episode)."""
+  return float(torch.quantile(x, 0.99)) if x.numel() else float("nan")
+
+
 def evaluate(ckpt: Path, cmds: list[float], envs: int, steps: int) -> dict:
   env_cfg = load_env_cfg(TASK, play=True)
   env_cfg.scene.num_envs = envs
@@ -221,15 +227,17 @@ def evaluate(ckpt: Path, cmds: list[float], envs: int, steps: int) -> dict:
     acc = torch.cat(rec["acc"])
     td_l, td_r = (int(x) for x in rec["td"])
     results[cmd] = {
-      "vx": rec["vx"] / n,
-      "err": rec["err"] / n,
+      # No settled steps (every robot fell within the skipped first second):
+      # speed and error are unmeasured, not 0. The fall count still counts.
+      "vx": rec["vx"] / n if rec["n"] else float("nan"),
+      "err": rec["err"] / n if rec["n"] else float("nan"),
       "falls": falls,
       "td": (td_l, td_r),
       "balance": min(td_l, td_r) / max(td_l, td_r, 1),
       **gait_stats(gait),
-      "foot_p99": float(torch.quantile(foot_f, 0.99)) / weight,
+      "foot_p99": _p99(foot_f) / weight,
       "td_vz": float(td_vz.median()) if td_vz.numel() else float("nan"),
-      "acc_p99": float(torch.quantile(acc, 0.99)),
+      "acc_p99": _p99(acc),
       "hip_rms": float(rms[hips].mean()),
       "knee_rms": float(rms[knees].mean()),
       "hip_sat": float(sat[hips].mean()),

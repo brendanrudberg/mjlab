@@ -80,3 +80,12 @@ def test_summary_writes_winners_for_final_runs(tmp_path, monkeypatch):
   assert out["gait"]["cat"]["swing_si"] == pytest.approx(0.05)
   assert out["gait"]["cat"]["violations"]["base_pitch"] == pytest.approx(0.015)
   assert 0.1 < out["gait"]["vanilla"]["flight"] < 0.5
+
+
+def test_unmeasured_commands_do_not_set_top_speeds():
+  # A run whose robots all fell early at 2.5 m/s and up has NaN speed there.
+  r = _record(top_fwd=4.0, top_back=-2.0, err=0.0, falls=0)
+  for c in sweep_eval.CMDS:
+    if c >= 2.5:
+      r["per_command"][str(c)]["vx"] = float("nan")
+  assert sweep_eval.top_speeds(r) == (-2.0, 2.0)

@@ -103,7 +103,10 @@ def evaluate_run(run_dir: Path, iteration: int) -> dict:
 
 def top_speeds(record: dict) -> tuple[float, float]:
   """(top backward, top forward) mean speed a run reached at any command."""
-  per = {float(c): v["vx"] for c, v in record["per_command"].items()}
+  # NaN = unmeasured (every robot fell early at that command); skipped.
+  per = {
+    float(c): v["vx"] for c, v in record["per_command"].items() if v["vx"] == v["vx"]
+  }
   back = min((vx for c, vx in per.items() if c < 0), default=0.0)
   fwd = max((vx for c, vx in per.items() if c > 0), default=0.0)
   return back, fwd
