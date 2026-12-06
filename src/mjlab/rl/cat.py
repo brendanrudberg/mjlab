@@ -164,6 +164,8 @@ def make_cat_runner(
   that mode; a penalty can't stand in for a hard constraint."""
 
   class CaTRunner(base_runner_cls):
+    PENALTY_WEIGHT = penalty_weight  # None = CaT terminations
+
     def __init__(self, env, train_cfg: dict, log_dir=None, device="cpu", **kwargs):
       train_cfg["algorithm"]["class_name"] = "mjlab.rl.cat:CaTPPO"
       env = CaTVecEnvWrapper(

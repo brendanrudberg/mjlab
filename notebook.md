@@ -904,3 +904,59 @@ deadline. Deleted the 5 partial runs. Renamed old c1_velocity logs to
 pilot (1500 iters) alongside vanilla's sweep2; decide CaT's tracking reward;
 CaT + penalized sweep2; final runs: winning entropies, 5000 iterations, 5 new
 seeds (3-7), with push test.
+
+## 2026-12-06
+
+**Protocol deviations so far** (for the paper's deviations paragraph):
+- 12-05: push test counted only robots standing at the push, so a group where
+  every robot fell early read as 0% falls. Now a fall before the push counts
+  as a failure (12f308d). Found in the smoke test, before real results.
+- 12-06: evaluation crashed when every robot fell within the first second at
+  some command (vanilla entropy 0.05 and 0.1). Speed/error now NaN there,
+  falls still counted (7b37a4e). Bug fix; no rule change.
+- 12-06: option B (no action-rate term anywhere) made CaT bang-bang: actions
+  changing ~15-250 units per step, motors cut back to 43 N*m 92-98% of the
+  time, ~1 fall per robot per 10 s. Restored CaT's action-rate constraint
+  (limit 120, as on 11-20), so penalized gets it as a penalty; vanilla
+  unchanged (12d769e). A 300-iteration check: 0.5 units per step, no
+  cut-back. Decided after seeing results; makes the methods less alike.
+- 12-06: tracking-reward pilot rerun with the constraint: progress ratio
+  (error 0.29 m/s, falls 6.9%) beat Gaussian (0.31, 135%, but 4.2 m/s top
+  speed). CaT keeps the progress ratio. One seed, 1500 iterations.
+- 12-06: vanilla's winner (0.005) sat at the grid edge; added 0.002 and
+  0.001. Decided after seeing results; the edge rule below makes it general.
+- 12-06: penalty weight sweep added (below), so penalized isn't judged at one
+  untuned weight.
+
+**Edge rule** (written before any CaT or penalized sweep2 results):
+- If a method's winning entropy is the smallest or largest value in its grid,
+  run two more values beyond that edge (/2 and /5 below, x2 and x5 above),
+  seeds 1-2, 3500 iterations, and re-select over the extended grid.
+- Applied once per method. If the winner lands on the new edge, it stands and
+  the paper reports it. Vanilla has had its extension (0.002, 0.001).
+
+**Penalty weight sweep** (written before any penalized results):
+- After the edge rule, penalized runs at its winning entropy with w = 0.3 and
+  3 (seeds 1-2, 3500 iterations) beside the existing w = 1 runs.
+- Penalized's setting is chosen over all its (entropy, w) settings by the same
+  rule. Not extended further.
+- CaT's max_p (0.25) is not swept. Penalized gets three more settings than
+  CaT; disclose this asymmetry.
+
+**Statistics plan for the final runs** (written before any final results):
+- Units: 5 seeds per method (3-7), checkpoint 5000, scored by sweep_eval on
+  the commands up to the fastest final run's top speed, plus push_eval.
+- Primary: tracking error and fall rate on scored commands.
+- Secondary: top forward/backward speed, largest push survived at 95% per
+  direction, RMS torque vs the 43 N*m rating, constraint violation shares,
+  flight share, swing symmetry.
+- Report each method's mean with a 95% percentile bootstrap CI over seeds
+  (10,000 resamples), every seed shown as a point. Differences CaT - vanilla
+  and CaT - penalized as the mean difference with a bootstrap CI (seeds
+  resampled within each method).
+- No p-values. A difference is called clear only if its 95% CI excludes 0,
+  always with n = 5 stated.
+- Per-command plots: mean and CI per command. Training reward curves are not
+  compared across methods (different rewards).
+- Robustness check, not primary: final checkpoints re-evaluated with a 1 s
+  and a 5 s overload window, no retraining.

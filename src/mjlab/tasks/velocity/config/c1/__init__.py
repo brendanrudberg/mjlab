@@ -94,3 +94,19 @@ register_mjlab_task(
   rl_cfg=_penalized_rl_cfg(),
   runner_cls=C1PenaltyRunner,
 )
+
+
+# Penalty-weight sweep (2026-12-06): w = 0.3 and 3 around the default 1, run at
+# penalized's winning entropy, so the baseline isn't judged at one untuned
+# weight. Task ids Mjlab-Velocity-Flat-C1-Penalized-W0.3 and -W3.
+PENALTY_WEIGHT_SWEEP = (0.3, 3.0)
+for _w in PENALTY_WEIGHT_SWEEP:
+  register_mjlab_task(
+    task_id=f"Mjlab-Velocity-Flat-C1-Penalized-W{_w:g}",
+    env_cfg=caltech_c1_flat_env_cfg(),
+    play_env_cfg=caltech_c1_flat_env_cfg(play=True),
+    rl_cfg=_penalized_rl_cfg(),
+    runner_cls=make_cat_runner(
+      VelocityOnPolicyRunner, C1_SOFT_CONSTRAINTS, penalty_weight=_w
+    ),
+  )

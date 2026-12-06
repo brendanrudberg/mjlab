@@ -10,6 +10,7 @@ job() {
     cat) task=Mjlab-Velocity-Flat-C1 ;;
     vanilla) task=Mjlab-Velocity-Flat-C1-Vanilla ;;
     penalized) task=Mjlab-Velocity-Flat-C1-Penalized ;;
+    penalized-w*) task=Mjlab-Velocity-Flat-C1-Penalized-W${method#penalized-w} ;;
     *) echo "unknown method $method" >&2; return 1 ;;
   esac
   local name="${SWEEP}_${method}_ent${entropy}_s${seed}"

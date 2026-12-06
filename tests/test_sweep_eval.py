@@ -89,3 +89,27 @@ def test_unmeasured_commands_do_not_set_top_speeds():
     if c >= 2.5:
       r["per_command"][str(c)]["vx"] = float("nan")
   assert sweep_eval.top_speeds(r) == (-2.0, 2.0)
+
+
+def test_penalized_setting_includes_its_penalty_weight(tmp_path, monkeypatch):
+  import json
+
+  import yaml
+
+  monkeypatch.setattr(sweep_eval, "LOG_ROOT", tmp_path)
+  # Same entropy; w = 3 tracks best, so penalized's winner is (0.02, 3).
+  for label, err in (
+    ("penalized", 0.3),
+    ("penalized-w3", 0.1),
+    ("penalized-w0.3", 0.2),
+  ):
+    d = tmp_path / f"2026-12-06_sweepY_{label}_ent0.02_s1"
+    d.mkdir()
+    rec = {**_record(3.0, -2.0, err, 0), "method": "penalized"}
+    rec |= {"entropy": 0.02, "seed": 1, "run": d.name}
+    (d / "sweep_eval_100.json").write_text(json.dumps(rec))
+  sweep_eval.summary("sweepY", 100)
+  out = yaml.safe_load((tmp_path / "sweepY_summary_100.yaml").read_text())
+  assert out["winners"]["penalized"]["entropy"] == 0.02
+  assert out["winners"]["penalized"]["penalty_weight"] == 3.0
+  assert sorted(s["penalty_weight"] for s in out["settings"]) == [0.3, 1.0, 3.0]

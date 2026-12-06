@@ -23,17 +23,22 @@ mkdir -p "logs/$SWEEP"
 # shellcheck source=c1_job.sh
 source "$(dirname "$0")/c1_job.sh"
 
-declare -A ENTROPY
+# Each method's winning setting. A penalized winner with a penalty weight other
+# than the default 1 runs as method penalized-w<w> (task ...-Penalized-W<w>).
+declare -A ENTROPY LABEL
 for method in $METHODS; do
-  ENTROPY[$method]=$(uv run python -c "
-import sys, yaml
-print(yaml.safe_load(open('$SWEEP_SUMMARY'))['winners']['$method']['entropy'])")
-  echo "$method: entropy ${ENTROPY[$method]} (from $SWEEP_SUMMARY)"
+  read -r label entropy < <(uv run python -c "
+import yaml
+w = yaml.safe_load(open('$SWEEP_SUMMARY'))['winners']['$method']
+pw = w.get('penalty_weight')
+print('$method' if pw in (None, 1.0) else f'$method-w{pw:g}', w['entropy'])")
+  ENTROPY[$method]=$entropy LABEL[$method]=$label
+  echo "$method: ${LABEL[$method]}, entropy ${ENTROPY[$method]} (from $SWEEP_SUMMARY)"
 done
 
 for seed in $SEEDS; do
   for method in $METHODS; do
-    echo "$method ${ENTROPY[$method]} $seed"
+    echo "${LABEL[$method]} ${ENTROPY[$method]} $seed"
   done
 done | xargs -P "$PARALLEL" -L 1 bash -c 'job "$@"' _
 

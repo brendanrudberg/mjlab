@@ -83,3 +83,14 @@ def test_motor_limits_live_only_in_the_hardware_model():
   # motor limit.
   speed_or_torque = {cstr.joint_velocity, cstr.joint_torque}
   assert not speed_or_torque & {c.func for c in c1_constraints().values()}
+
+
+@pytest.mark.parametrize("w", [0.3, 3.0])
+def test_penalty_weight_tasks_differ_only_in_weight(w):
+  task = f"Mjlab-Velocity-Flat-C1-Penalized-W{w:g}"
+  assert yaml.dump(load_env_cfg(task)) == yaml.dump(
+    load_env_cfg("Mjlab-Velocity-Flat-C1")
+  )
+  runner = load_runner_cls(task)
+  assert runner is not None and runner.PENALTY_WEIGHT == w  # type: ignore[attr-defined]
+  assert C1PenaltyRunner.PENALTY_WEIGHT == 1.0

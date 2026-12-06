@@ -39,6 +39,7 @@ import importlib.util
 import json
 import re
 from pathlib import Path
+from typing import TypeVar
 
 import yaml
 
@@ -48,6 +49,7 @@ ENVS = 64
 STEPS = 500  # 10 s
 MAX_FALL_RATE = 0.01
 LOG_ROOT = Path("logs/rsl_rl/c1_velocity")
+K = TypeVar("K")
 
 
 def _load_compare_policies():
@@ -64,9 +66,19 @@ def run_info(run_dir: Path) -> dict:
   text = (run_dir / "params" / "agent.yaml").read_text()
   entropy = float(re.search(r"entropy_coef: ([0-9.e-]+)", text).group(1))  # type: ignore[union-attr]
   seed = int(re.search(r"^seed: (\d+)", text, re.M).group(1))  # type: ignore[union-attr]
-  method = re.search(r"_(cat|vanilla|penalized)_", run_dir.name)
+  method = re.search(r"_(cat|vanilla|penalized)(?:-w[0-9.]+)?_", run_dir.name)
   assert method is not None, f"no method in run name {run_dir.name}"
-  return {"method": method.group(1), "entropy": entropy, "seed": seed}
+  info = {"method": method.group(1), "entropy": entropy, "seed": seed}
+  return info | {"penalty_weight": penalty_weight({**info, "run": run_dir.name})}
+
+
+def penalty_weight(record: dict) -> float | None:
+  """Penalized runs' penalty weight w, from the run name (..._penalized-w3_...);
+  1.0 (the default) when the name has none, None for other methods."""
+  if record["method"] != "penalized":
+    return None
+  w = re.search(r"_penalized-w([0-9.]+)_", record["run"])
+  return float(w.group(1)) if w else 1.0
 
 
 def evaluate_run(run_dir: Path, iteration: int) -> dict:
@@ -127,7 +139,7 @@ def score(record: dict, cmds: list[float]) -> tuple[float, float]:
   return err, falls
 
 
-def select(settings: dict[float, tuple[float, float]]) -> float:
+def select(settings: dict[K, tuple[float, float]]) -> K:
   """The winning value among {value: (tracking error, fall rate)}."""
   eligible = {v: s for v, s in settings.items() if s[1] < MAX_FALL_RATE}
   if eligible:
@@ -189,28 +201,51 @@ def summary(name: str, iteration: int) -> None:
     print(f"  {r['run']}: top speeds {back:+.2f} / {fwd:+.2f} m/s")
   print(f"scored commands: {cmds[0]:+.1f} to {cmds[-1]:+.1f} m/s ({len(cmds)})")
 
-  groups: dict[tuple[str, float], list[tuple[float, float]]] = {}
+  # A setting is (entropy, penalty weight); the weight is None except for
+  # penalized, whose setting is chosen over both by the same rule.
+  Setting = tuple[float, float | None]
+  groups: dict[tuple[str, Setting], list[tuple[float, float]]] = {}
   for r in records:
-    groups.setdefault((r["method"], r["entropy"]), []).append(score(r, cmds))
-  table: dict[str, dict[float, tuple[float, float]]] = {}
-  print(f"\n{'method':10s} {'entropy':>8s} {'seeds':>5s} {'err':>7s} {'falls':>7s}")
-  for (method, entropy), scores in sorted(groups.items()):
+    key = (r["method"], (r["entropy"], penalty_weight(r)))
+    groups.setdefault(key, []).append(score(r, cmds))
+  table: dict[str, dict[Setting, tuple[float, float]]] = {}
+  counts: dict[tuple[str, Setting], int] = {}
+  print(
+    f"\n{'method':10s} {'entropy':>8s} {'w':>4s} {'seeds':>5s} {'err':>7s} {'falls':>7s}"
+  )
+  for (method, setting), scores in sorted(
+    groups.items(), key=lambda kv: (kv[0][0], kv[0][1][0], kv[0][1][1] or 0.0)
+  ):
     err = sum(s[0] for s in scores) / len(scores)
     fall = sum(s[1] for s in scores) / len(scores)
-    table.setdefault(method, {})[entropy] = (err, fall)
+    table.setdefault(method, {})[setting] = (err, fall)
+    counts[(method, setting)] = len(scores)
+    entropy, w = setting
+    w_str = "" if w is None else f"{w:g}"
     mark = "" if fall < MAX_FALL_RATE else "  (falls >= 1%)"
-    print(f"{method:10s} {entropy:8g} {len(scores):5d} {err:7.3f} {fall:7.1%}{mark}")
+    print(
+      f"{method:10s} {entropy:8g} {w_str:>4s} {len(scores):5d} {err:7.3f}"
+      f" {fall:7.1%}{mark}"
+    )
 
   winners = {}
   print()
   for method, settings in sorted(table.items()):
     best = select(settings)
     err, fall = settings[best]
+    entropy, w = best
+    w_note = "" if w is None else f", penalty weight {w:g}"
     note = "" if fall < MAX_FALL_RATE else " (none eligible: lowest fall rate)"
     print(
-      f"winner {method}: entropy {best:g}, error {err:.3f} m/s, falls {fall:.1%}{note}"
+      f"winner {method}: entropy {entropy:g}{w_note}, error {err:.3f} m/s,"
+      f" falls {fall:.1%}{note}"
     )
-    winners[method] = {"entropy": best, "tracking_error": err, "fall_rate": fall}
+    winners[method] = {
+      "entropy": entropy,
+      "penalty_weight": w,
+      "tracking_error": err,
+      "fall_rate": fall,
+    }
   gait = gait_table(records, cmds)
   if gait:
     names = list(dict.fromkeys(k for g in gait.values() for k in g["violations"]))
@@ -232,12 +267,18 @@ def summary(name: str, iteration: int) -> None:
         "scored_commands": cmds,
         "winners": winners,
         "gait": gait,
-        "settings": {
-          m: {
-            float(e): {"tracking_error": s[0], "fall_rate": s[1]} for e, s in v.items()
+        "settings": [
+          {
+            "method": m,
+            "entropy": float(e),
+            "penalty_weight": w,
+            "seeds": counts[(m, (e, w))],
+            "tracking_error": s[0],
+            "fall_rate": s[1],
           }
           for m, v in table.items()
-        },
+          for (e, w), s in v.items()
+        ],
       }
     )
   )
