@@ -19,9 +19,12 @@ Protocol, fixed before any results (2026-12-02):
     recovered = within WINDOW_S and without falling, a 0.25 s average of
                 |vx - cmd| taken entirely after the push is under RECOVERY_TOL
                 (so the earliest recovery time is about 0.25 s)
-  Robots that fell before the push are left out. Reported per command and push:
-  fall rate, recovered share, median recovery time; and per direction, the
-  largest push every command survives at >= 95%.
+  A robot that fell before the push counts as fallen (it did not survive the
+  push); n is the number still standing at the push. Reported per command and
+  push, over all ENVS_PER_PUSH robots: fall rate, recovered share, median
+  recovery time; and per direction, the largest push every command survives at
+  >= 95%. (Changed 2026-12-05, before any real results: left out, a group in
+  which every robot fell before the push read as 0% falls.)
 """
 
 import argparse
@@ -170,13 +173,15 @@ def evaluate_run(run_dir: Path, iteration: int) -> dict:
     results[str(cmd)] = {}
     for i, push in enumerate(PUSHES):
       group = slice(i * ENVS_PER_PUSH, (i + 1) * ENVS_PER_PUSH)
-      inc = o["included"][group]
-      n = int(inc.sum())
+      n = int(o["included"][group].sum())
+      # A robot that fell before the push counts as a failure: it did not
+      # survive the push. (Leaving it out let an empty group read 0% falls.)
+      failed = o["fell"][group] | ~o["included"][group]
       rec_s = o["recovery_s"][group][o["recovered"][group]]
       results[str(cmd)][str(push)] = {
         "n": n,
-        "fall_rate": float(o["fell"][group].sum()) / max(n, 1),
-        "recovered": float(o["recovered"][group].sum()) / max(n, 1),
+        "fall_rate": float(failed.sum()) / ENVS_PER_PUSH,
+        "recovered": float(o["recovered"][group].sum()) / ENVS_PER_PUSH,
         "median_recovery_s": float(rec_s.median()) if rec_s.numel() else None,
       }
   env.close()
