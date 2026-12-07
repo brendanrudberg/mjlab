@@ -76,9 +76,10 @@ def test_summary_writes_winners_for_final_runs(tmp_path, monkeypatch):
   assert out["winners"]["cat"]["entropy"] == 0.02
   assert out["winners"]["vanilla"]["entropy"] == 0.01
   assert out["scored_commands"][-1] == 3.5
-  # Gait stats: averaged over scored commands, NaN (no swings at 0 m/s) skipped.
+  # Gait stats: the winning setting only (cat 0.05 would make this 0.015),
+  # averaged over scored commands, NaN (no swings at 0 m/s) skipped.
   assert out["gait"]["cat"]["swing_si"] == pytest.approx(0.05)
-  assert out["gait"]["cat"]["violations"]["base_pitch"] == pytest.approx(0.015)
+  assert out["gait"]["cat"]["violations"]["base_pitch"] == pytest.approx(0.01)
   assert 0.1 < out["gait"]["vanilla"]["flight"] < 0.5
 
 

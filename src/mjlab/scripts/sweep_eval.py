@@ -27,7 +27,8 @@ Scoring and selection rule, fixed before any sweep results (2026-12-02):
   1% or more are ineligible, and the lowest tracking error among the rest wins.
   If no setting of a method is eligible, its lowest fall rate wins.
 
-Also reported, descriptively (not used for selection), on the scored commands:
+Also reported, descriptively (not used for selection), for each method's
+winning setting on the scored commands:
   the share of steps violating each of CaT's constraints (measured the same way
   for every method, as CaT's training logs it), the share of steps with both
   feet in the air (flight), the symmetry index of left vs right mean swing time
@@ -154,8 +155,9 @@ def _mean(values: list[float]) -> float:
 
 def gait_table(records: list[dict], cmds: list[float]) -> dict[str, dict]:
   """Per method: constraint violation shares, flight share and symmetry,
-  averaged over its runs and the scored commands. Descriptive; not part of the
-  selection rule."""
+  averaged over the given runs and the scored commands. summary() passes each
+  method's winning setting's runs only. Descriptive; not part of the selection
+  rule."""
   out: dict[str, dict] = {}
   for method in sorted({r["method"] for r in records}):
     rows = [
@@ -246,10 +248,19 @@ def summary(name: str, iteration: int) -> None:
       "tracking_error": err,
       "fall_rate": fall,
     }
-  gait = gait_table(records, cmds)
+  # Only the winners' runs: other settings (e.g. ones that fall constantly)
+  # would otherwise dominate a method's numbers.
+  won = {m: (w["entropy"], w["penalty_weight"]) for m, w in winners.items()}
+  gait = gait_table(
+    [r for r in records if (r["entropy"], penalty_weight(r)) == won[r["method"]]],
+    cmds,
+  )
   if gait:
     names = list(dict.fromkeys(k for g in gait.values() for k in g["violations"]))
-    print("\ngait and CaT constraint violations (share of steps), scored commands:")
+    print(
+      "\ngait and CaT constraint violations (share of steps), winning settings,"
+      " scored commands:"
+    )
     print(
       f"{'method':10s} {'flight':>7s} {'swingSI':>7s} {'L/R':>5s} " + " ".join(names)
     )
