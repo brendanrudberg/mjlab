@@ -960,3 +960,72 @@ seeds (3-7), with push test.
   compared across methods (different rewards).
 - Robustness check, not primary: final checkpoints re-evaluated with a 1 s
   and a 5 s overload window, no retraining.
+
+**Evening: sweep2 results** (2 seeds, 3500 iterations, scored -2 to +4 m/s):
+- Winners: CaT entropy 0.05 (error 0.263 m/s, falls 0.8%), penalized 0.005
+  (0.108, 0.1%), vanilla 0.005 (0.499, 0.9%). CaT at 0.005/0.01 and every
+  method at 0.1 fall far too often.
+- Edge rule triggered for penalized only: 0.0025 and 0.001 added. 0.0025 won
+  (0.085, 0.1%). At 0.001 one seed stalled at 1.9 m/s and the other reached
+  4.3: very low entropy makes the outcome seed-dependent (as for vanilla).
+- Penalty weight sweep at 0.0025: w = 0.3 0.088 m/s (base_pitch violated 22%
+  of steps, hip_bounds 17%); w = 1 0.085 (7%, 5%); w = 3 0.141, top speed
+  3.3-3.7 m/s (0.1%, 0.7%). The weight is a dial from fast to constraint-
+  abiding; w = 1 kept.
+- Deviation (descriptive only): the gait/violation table averaged over all of
+  a method's runs, so penalized read 81% action-rate violations from its
+  falling high-entropy runs (winner: 7%). Now winners only (e4df728).
+- Checked penalized's winner isn't a jerky exploit (overload_diag): 0% motor
+  cut-back at every command, less torque than CaT, |da| 0.3-0.6 per step at
+  2 m/s. Its action-rate violations are at the extremes (12-19% of steps at
+  -2, 3, 4 m/s). CaT holds the limit but tops out at ~3 m/s.
+
+## 2026-12-07
+
+**Final runs** (final1: seeds 3-7, 5000 iterations, scored -2 to +4 m/s,
+mean with 95% bootstrap CI over seeds). No failures; sweep2 winners and
+final1 uploaded to wandb (groups sweep2-winners, final1).
+
+| | tracking error (m/s) | falls | top fwd (m/s) |
+|---|---|---|---|
+| penalized (0.0025, w 1) | 0.089 [0.078, 0.101] | 0.2% [0.17, 0.31] | 4.34-4.44 |
+| CaT (0.05) | 0.244 [0.220, 0.268] | 0.8% [0.34, 1.35] | 2.91-3.23 |
+| vanilla (0.005) | 0.530 [0.446, 0.623] | 0.8% [0.41, 1.35] | 3.15-3.53 |
+
+- Differences: CaT - vanilla error -0.287 [-0.381, -0.200], falls +0.0%
+  [-0.7, +0.7]; CaT - penalized error +0.155 [+0.129, +0.182], falls +0.55%
+  [+0.10, +1.11]. Clear by the plan's rule (n = 5): CaT tracks better than
+  vanilla; penalized tracks better and falls less than CaT. CaT vs vanilla
+  falls: no difference.
+- Violation shares (winners): action_rate CaT 1.2%, penalized 4.7%, vanilla
+  24.3%; base_pitch 0.0 / 5.0 / 0.6%; swing_clearance 2.9 / 15.4 / 20.4%. L/R
+  swing symmetry index 0.07 / 0.29 / 0.46. CaT is the most constraint-abiding
+  and symmetric, at the cost of top speed.
+- Push test: CaT and penalized survive +-1.5 m/s at >= 95% (CaT exactly 5%
+  falls at -1.5 standing); vanilla only 0.5 m/s backward (12% falls at -1.0
+  standing). Penalized <= 1% falls everywhere.
+- Story: same rewards and constraints, termination vs penalty. Penalty buys
+  speed and tracking, termination buys constraint satisfaction, and the
+  weight sweep shows it's a trade-off, not a binary.
+
+**Compared to the best runs ever** (`eval_oldbest_vs_final1/`): five pre-12-02
+bests (30k iterations except 382a362 at 3.2k) on sweep_eval's protocol,
+scored -2 to +5 m/s, with the overload model on ("now") and off (as they
+trained). With overload on every old run falls 16-290%. With it off, old
+vanilla 128a851 tracks 0.162 m/s and reaches 5.17 m/s, and CaT hwpen0.1
+4.57 m/s; final1 penalized is 0.136 (5-seed mean) and 4.4 m/s. Best tracking
+ever; top speed below the old runs, which had 6x the iterations and no
+overload limit. Not part of the method comparison.
+
+**Hardware.** Plan: two motors at the hip, one about a third of the way down
+each leg driving the knee 1:1. Knee limits unchanged; only leg mass
+properties change (the thigh is 3.18 kg, COM 0.274 m below the hip, ~0.30
+kg*m^2 about the hip). Moving a motor of mass m from the knee to ~0.31 m cuts
+hip inertia by ~0.11*m kg*m^2. Need the CAD thigh mass/COM/inertia, then:
+update the XML, re-evaluate the final checkpoints without retraining,
+retrain only if they degrade.
+
+**30k penalized run** started 14:32 (long30k, seed 3, otherwise final1's
+setting; curriculum is step-based, so it matches final1 s3 through 5000).
+0.31 s/iteration alone, ~2.6 h. Sweep eval and push test at 30000, then
+upload to wandb (group long30k).
