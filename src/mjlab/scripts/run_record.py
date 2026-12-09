@@ -405,19 +405,21 @@ _WORKTREES: dict[tuple[str, str], Path] = {}
 def worktree(commit: str, diff: str, tmp: Path) -> Path:
   key = (commit, diff)
   if key not in _WORKTREES:
-    wt = tmp / f"wt{len(_WORKTREES)}"
+    wt = Path(tempfile.mkdtemp(prefix="wt", dir=tmp))
+    wt.rmdir()
     git("worktree", "add", "--detach", "-q", str(wt), commit)
+    _WORKTREES[key] = wt  # registered first, so it is removed even on failure
     if diff:
-      patch = wt / "_run.diff"
+      patch = tmp / f"{wt.name}.diff"
       patch.write_text(diff + "\n")
-      subprocess.run(
+      res = subprocess.run(
         ["git", "apply", "--whitespace=nowarn", str(patch)],
         cwd=wt,
-        check=True,
         capture_output=True,
         text=True,
       )
-    _WORKTREES[key] = wt
+      if res.returncode != 0:
+        raise RuntimeError(f"saved diff does not apply: {res.stderr.strip()[:500]}")
   return _WORKTREES[key]
 
 
