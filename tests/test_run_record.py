@@ -55,3 +55,11 @@ def test_env_yaml_rewards():
   text = "seed: 1\nrewards:\n  a:\n    func: f\n    weight: 2.0\n  b:\n    weight: -1\n"
   text += "terminations:\n  c:\n    weight: 9\n"
   assert rr.env_yaml_rewards(text) == (["a", "b"], [2.0, -1.0])
+
+
+def test_all_runs_returns_run_folders(tmp_path, monkeypatch):
+  run = tmp_path / "2026-12-06_x_final1_cat_ent0.05_s3"
+  (run / "params").mkdir(parents=True)
+  (run / "params" / "agent.yaml").write_text("seed: 3\n")
+  monkeypatch.setattr(rr, "LOG_ROOT", tmp_path)
+  assert rr.all_runs() == [run]

@@ -514,9 +514,9 @@ def env_yaml_rewards(text: str) -> tuple[list[str], list[float]]:
 
 def all_runs() -> list[Path]:
   return sorted(
-    p.parent
+    p.parent.parent  # <run>/params/agent.yaml
     for p in LOG_ROOT.rglob("params/agent.yaml")
-    if not p.parent.name.startswith("eval_")
+    if not p.parent.parent.name.startswith("eval_")
   )
 
 

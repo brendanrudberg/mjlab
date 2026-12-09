@@ -13,7 +13,8 @@ its sweep_eval / push_eval results attached as summary values when present.
 Every upload also carries the run's full record: run_info.yaml (written by
 run_record.py if missing: task, commit, constraints, penalty, rewards, purpose
 and decisions) goes into the wandb config, and run_info.yaml, params/env.yaml,
-params/agent.yaml, git/mjlab.diff and the eval JSONs are attached as files. A
+params/agent.yaml, git/mjlab.diff, the eval JSONs and any videos are attached
+as files. A
 run already on wandb (same name in the project) is updated in place: config
 and files refreshed, history not re-logged.
 """
@@ -69,7 +70,12 @@ FILES = ("run_info.yaml", "params/env.yaml", "params/agent.yaml", "git/mjlab.dif
 
 
 def attach_files(run, run_dir: Path) -> None:
-  names = [*FILES, *(p.name for p in run_dir.glob("*_eval_*.json"))]
+  names = [
+    *FILES,
+    *(p.name for p in run_dir.glob("*_eval_*.json")),
+    *(str(p.relative_to(run_dir)) for p in run_dir.glob("videos/**/*.mp4")),
+    *(["videos/SELECTION.txt"] if (run_dir / "videos/SELECTION.txt").exists() else []),
+  ]
   for name in names:
     if (run_dir / name).exists():
       run.save(str(run_dir / name), base_path=str(run_dir), policy="now")
