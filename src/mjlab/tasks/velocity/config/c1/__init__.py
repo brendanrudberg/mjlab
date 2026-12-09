@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from mjlab.rl.cat import make_cat_runner
 from mjlab.tasks.registry import register_mjlab_task
 from mjlab.tasks.velocity.rl import VelocityOnPolicyRunner
@@ -99,7 +101,7 @@ register_mjlab_task(
 # Penalty-weight sweep (2026-12-06): w = 0.3 and 3 around the default 1, run at
 # penalized's winning entropy, so the baseline isn't judged at one untuned
 # weight. Task ids Mjlab-Velocity-Flat-C1-Penalized-W0.3 and -W3.
-PENALTY_WEIGHT_SWEEP = (0.3, 3.0)
+PENALTY_WEIGHT_SWEEP = (0.3, 3.0, 10.0)  # 10 added 2026-12-08 for the dial runs
 for _w in PENALTY_WEIGHT_SWEEP:
   register_mjlab_task(
     task_id=f"Mjlab-Velocity-Flat-C1-Penalized-W{_w:g}",
@@ -109,4 +111,27 @@ for _w in PENALTY_WEIGHT_SWEEP:
     runner_cls=make_cat_runner(
       VelocityOnPolicyRunner, C1_SOFT_CONSTRAINTS, penalty_weight=_w
     ),
+  )
+
+
+# CaT's dial (2026-12-08): the soft constraints' max_p at 0.1 and 0.5 around the
+# default 0.25, so CaT gets a trade-off curve like penalized's weight. Task ids
+# Mjlab-Velocity-Flat-C1-Pmax0.1 and -Pmax0.5; only the runner differs.
+CAT_MAX_P_DIAL = (0.1, 0.5)
+
+
+def c1_constraints_with_max_p(max_p: float):
+  out = {}
+  for k, c in c1_constraints().items():
+    out[k] = c if c.max_p >= 1.0 else replace(c, max_p=max_p)
+  return out
+
+
+for _p in CAT_MAX_P_DIAL:
+  register_mjlab_task(
+    task_id=f"Mjlab-Velocity-Flat-C1-Pmax{_p:g}",
+    env_cfg=caltech_c1_flat_env_cfg(),
+    play_env_cfg=caltech_c1_flat_env_cfg(play=True),
+    rl_cfg=caltech_c1_ppo_runner_cfg(),
+    runner_cls=make_cat_runner(VelocityOnPolicyRunner, c1_constraints_with_max_p(_p)),
   )

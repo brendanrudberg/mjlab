@@ -67,7 +67,7 @@ def run_info(run_dir: Path) -> dict:
   text = (run_dir / "params" / "agent.yaml").read_text()
   entropy = float(re.search(r"entropy_coef: ([0-9.e-]+)", text).group(1))  # type: ignore[union-attr]
   seed = int(re.search(r"^seed: (\d+)", text, re.M).group(1))  # type: ignore[union-attr]
-  method = re.search(r"_(cat|vanilla|penalized)(?:-w[0-9.]+)?_", run_dir.name)
+  method = re.search(r"_(cat|vanilla|penalized)(?:-[wp][0-9.]+)?_", run_dir.name)
   assert method is not None, f"no method in run name {run_dir.name}"
   info = {"method": method.group(1), "entropy": entropy, "seed": seed}
   return info | {"penalty_weight": penalty_weight({**info, "run": run_dir.name})}

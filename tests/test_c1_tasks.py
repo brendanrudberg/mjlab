@@ -14,6 +14,7 @@ from mjlab.tasks.velocity.config.c1 import (
   C1_SOFT_CONSTRAINTS,
   PENALTY_WEIGHT,
   C1PenaltyRunner,
+  c1_constraints_with_max_p,
 )
 from mjlab.tasks.velocity.config.c1.constraints_cfg import c1_constraints
 from mjlab.tasks.velocity.config.c1.env_cfgs import (
@@ -94,3 +95,16 @@ def test_penalty_weight_tasks_differ_only_in_weight(w):
   runner = load_runner_cls(task)
   assert runner is not None and runner.PENALTY_WEIGHT == w  # type: ignore[attr-defined]
   assert C1PenaltyRunner.PENALTY_WEIGHT == 1.0
+
+
+@pytest.mark.parametrize("p", [0.1, 0.5])
+def test_max_p_dial_tasks_differ_only_in_soft_max_p(p):
+  task = f"Mjlab-Velocity-Flat-C1-Pmax{p:g}"
+  assert yaml.dump(load_env_cfg(task)) == yaml.dump(
+    load_env_cfg("Mjlab-Velocity-Flat-C1")
+  )
+  dial, base = c1_constraints_with_max_p(p), c1_constraints()
+  assert dial.keys() == base.keys()
+  for k in base:
+    want = base[k].max_p if base[k].max_p >= 1.0 else p
+    assert dial[k].max_p == want and dial[k].func is base[k].func
