@@ -57,6 +57,9 @@ class UniformVelocityCommand(CommandTerm):
     self._joystick_enabled: viser.GuiCheckboxHandle | None = None
     self._joystick_sliders: list[viser.GuiSliderHandle] = []
     self._joystick_get_env_idx: Callable[[], int] | None = None
+    # Teleop override for every env (play.py's keyboard control): when set,
+    # replaces the sampled command each step. Written from the viewer thread.
+    self.manual_command: tuple[float, float, float] | None = None
 
   @property
   def command(self) -> torch.Tensor:
@@ -249,6 +252,10 @@ class UniformVelocityCommand(CommandTerm):
       idx = self._joystick_get_env_idx()
       for i, s in enumerate(self._joystick_sliders):
         self.vel_command_b[idx, i] = s.value
+    if self.manual_command is not None:
+      self.vel_command_b[:] = torch.tensor(
+        self.manual_command, device=self.vel_command_b.device
+      )
 
   # Visualization.
 

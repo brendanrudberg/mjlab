@@ -6,7 +6,7 @@ import time as _time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 import torch
 import tyro
@@ -16,10 +16,12 @@ from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 from mjlab.scripts._cli import maybe_print_top_level_help
 from mjlab.tasks.registry import list_tasks, load_env_cfg, load_rl_cfg, load_runner_cls
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
+from mjlab.tasks.velocity.mdp import UniformVelocityCommand
 from mjlab.utils.os import get_wandb_checkpoint_path
 from mjlab.utils.torch import configure_torch_backends
 from mjlab.utils.wrappers import VideoRecorder
 from mjlab.viewer import NativeMujocoViewer, ViserPlayViewer
+from mjlab.viewer.native import keys
 from mjlab.viewer.viser.viewer import CheckpointManager, format_time_ago
 
 
@@ -288,13 +290,48 @@ def run_play(task_id: str, cfg: PlayConfig):
     resolved_viewer = cfg.viewer
 
   if resolved_viewer == "native":
-    NativeMujocoViewer(env, policy).run()
+    NativeMujocoViewer(env, policy, key_callback=velocity_keys(env)).run()
   elif resolved_viewer == "viser":
     ViserPlayViewer(env, policy, checkpoint_manager=ckpt_manager).run()
   else:
     raise RuntimeError(f"Unsupported viewer backend: {resolved_viewer}")
 
   env.close()
+
+
+VX_STEP = 0.25  # m/s per key press
+
+
+def velocity_keys(env) -> Callable[[int], None] | None:
+  """Keyboard teleop for velocity tasks in the native viewer: Up/Down (or W/S)
+  change the forward speed command by VX_STEP for every robot, X sets it to 0,
+  and M hands control back to the task's sampled commands."""
+  commands = env.unwrapped.command_manager
+  if "twist" not in commands.active_terms:
+    return None
+  term = commands.get_term("twist")
+  if not isinstance(term, UniformVelocityCommand):
+    return None
+  state = {"vx": 0.0}
+
+  def on_key(key: int) -> None:
+    if key in (keys.KEY_UP, keys.KEY_W):
+      state["vx"] += VX_STEP
+    elif key in (keys.KEY_DOWN, keys.KEY_S):
+      state["vx"] -= VX_STEP
+    elif key == keys.KEY_X:
+      state["vx"] = 0.0
+    elif key == keys.KEY_M:
+      term.manual_command = None
+      print("[teleop] sampled commands")
+      return
+    else:
+      return
+    term.manual_command = (state["vx"], 0.0, 0.0)
+    print(f"[teleop] vx command {state['vx']:+.2f} m/s")
+
+  print("[teleop] Up/W faster, Down/S slower, X stop, M sampled commands")
+  return on_key
 
 
 def main():
