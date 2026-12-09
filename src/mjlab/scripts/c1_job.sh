@@ -32,6 +32,9 @@ job() {
     uv run src/mjlab/scripts/push_eval.py eval "$dir" --iter "$ITERS" \
       > "logs/$SWEEP/$name.push.log" 2>&1 || echo "FAILED push eval $name"
   fi
+  # Record the run's task, constraints, penalty and decisions (run_info.yaml).
+  uv run src/mjlab/scripts/run_record.py "$dir" > "logs/$SWEEP/$name.record.log" 2>&1 \
+    || echo "FAILED record $name"
   echo "$(date +%H:%M) done  $(tail -1 "logs/$SWEEP/$name.eval.log")"
 }
 export -f job
