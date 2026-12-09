@@ -1,3 +1,4 @@
+from copy import deepcopy
 from dataclasses import replace
 
 from mjlab.rl.cat import make_cat_runner
@@ -135,3 +136,56 @@ for _p in CAT_MAX_P_DIAL:
     rl_cfg=caltech_c1_ppo_runner_cfg(),
     runner_cls=make_cat_runner(VelocityOnPolicyRunner, c1_constraints_with_max_p(_p)),
   )
+
+
+# Hinge baseline (2026-12-08): penalized with the raw, unnormalized penalty
+# alpha * sum_i max(0, c_i) instead of w * delta, as in LoComposition (arXiv
+# 2606.15896). Tests whether penalized's result depends on CaT's normalization.
+# Task ids Mjlab-Velocity-Flat-C1-Hinge-A<alpha>; only the runner differs.
+HINGE_ALPHAS = (0.01, 0.1, 1.0)
+for _a in HINGE_ALPHAS:
+  register_mjlab_task(
+    task_id=f"Mjlab-Velocity-Flat-C1-Hinge-A{_a:g}",
+    env_cfg=caltech_c1_flat_env_cfg(),
+    play_env_cfg=caltech_c1_flat_env_cfg(play=True),
+    rl_cfg=_penalized_rl_cfg(),
+    runner_cls=make_cat_runner(
+      VelocityOnPolicyRunner, C1_SOFT_CONSTRAINTS, penalty_weight=_a, hinge=True
+    ),
+  )
+
+
+# Tracking-reward swaps (2026-12-08), one change each: penalized with shaped
+# vanilla's Gaussian tracking term, and shaped vanilla with CaT's progress-ratio
+# tracking term. Separates the tracking reward from the behaviour terms in the
+# penalized-vs-vanilla gap.
+TRACK = "track_smoothed_linear_velocity"
+
+
+def _with_tracking_from(cfg, donor):
+  cfg.rewards[TRACK] = deepcopy(donor.rewards[TRACK])
+  return cfg
+
+
+register_mjlab_task(
+  task_id="Mjlab-Velocity-Flat-C1-Penalized-Gauss",
+  env_cfg=_with_tracking_from(
+    caltech_c1_flat_env_cfg(), caltech_c1_flat_vanilla_env_cfg()
+  ),
+  play_env_cfg=_with_tracking_from(
+    caltech_c1_flat_env_cfg(play=True), caltech_c1_flat_vanilla_env_cfg(play=True)
+  ),
+  rl_cfg=_penalized_rl_cfg(),
+  runner_cls=C1PenaltyRunner,
+)
+register_mjlab_task(
+  task_id="Mjlab-Velocity-Flat-C1-Vanilla-Prog",
+  env_cfg=_with_tracking_from(
+    caltech_c1_flat_vanilla_env_cfg(), caltech_c1_flat_env_cfg()
+  ),
+  play_env_cfg=_with_tracking_from(
+    caltech_c1_flat_vanilla_env_cfg(play=True), caltech_c1_flat_env_cfg(play=True)
+  ),
+  rl_cfg=_vanilla_rl_cfg(),
+  runner_cls=VelocityOnPolicyRunner,
+)

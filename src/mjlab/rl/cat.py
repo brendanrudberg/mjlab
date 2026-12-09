@@ -55,6 +55,8 @@ class CaT:
     self.start_horizon = start_horizon
     self.running_max: dict[str, torch.Tensor] = {}
     self.last_probs: dict[str, torch.Tensor] = {}
+    # Raw hinge sum_i sum_k max(0, c_ik), unnormalized, for the hinge baseline.
+    self.last_hinge = torch.zeros(0)
 
   def current_max_p(self, cfg: ConstraintCfg, step: int) -> float:
     # CaT curriculum: the expected time until termination (1 / p) moves
@@ -68,6 +70,7 @@ class CaT:
   def compute(self, env: Any) -> torch.Tensor:
     step = int(env.common_step_counter)
     delta = torch.zeros(env.num_envs, device=self.device)
+    hinge = torch.zeros(env.num_envs, device=self.device)
     for name, cfg in self.constraints.items():
       if name not in self.running_max:  # first call: resolve names to indices
         for value in cfg.params.values():
@@ -76,6 +79,7 @@ class CaT:
       c = cfg.func(env, **cfg.params).float()
       if c.ndim == 1:
         c = c.unsqueeze(1)
+      hinge += c.clamp(min=0.0).sum(dim=1)
       batch_max = c.max(dim=0, keepdim=True).values.clamp(min=1e-6)
       if name in self.running_max:
         self.running_max[name].mul_(self.tau).add_((1.0 - self.tau) * batch_max)
@@ -87,6 +91,7 @@ class CaT:
       probs = probs.max(dim=1).values  # [B]
       self.last_probs[name] = probs
       delta = torch.maximum(delta, probs)
+    self.last_hinge = hinge
     return delta
 
 
@@ -96,11 +101,16 @@ class CaTVecEnvWrapper:
   extras["cat_penalty"] = w * delta, scaled by the env step like the rewards."""
 
   def __init__(
-    self, env: RslRlVecEnvWrapper, cat: CaT, penalty_weight: float | None = None
+    self,
+    env: RslRlVecEnvWrapper,
+    cat: CaT,
+    penalty_weight: float | None = None,
+    hinge: bool = False,
   ):
     object.__setattr__(self, "_env", env)
     object.__setattr__(self, "_cat", cat)
     object.__setattr__(self, "_penalty_weight", penalty_weight)
+    object.__setattr__(self, "_hinge", hinge)
 
   def step(self, actions: torch.Tensor):
     obs, rew, dones, extras = self._env.step(actions)
@@ -110,7 +120,8 @@ class CaTVecEnvWrapper:
       extras["cat_delta"] = delta
     else:
       dt = base.step_dt if base.cfg.scale_rewards_by_dt else 1.0
-      extras["cat_penalty"] = self._penalty_weight * delta * dt
+      size = self._cat.last_hinge if self._hinge else delta
+      extras["cat_penalty"] = self._penalty_weight * size * dt
     log = extras.setdefault("log", {})
     for name, probs in self._cat.last_probs.items():
       log[f"Constraint_violation/{name}"] = (probs > 0).float().mean()
@@ -154,6 +165,7 @@ def make_cat_runner(
   base_runner_cls: type[OnPolicyRunner],
   constraints: dict[str, ConstraintCfg],
   penalty_weight: float | None = None,
+  hinge: bool = False,
   **cat_kwargs,
 ):
   """Return a runner class that trains with CaT. Use as runner_cls when registering a task.
@@ -161,7 +173,10 @@ def make_cat_runner(
   With penalty_weight w, the same constraints, computed at the same point in
   the step with the same normalization and ramp, are instead subtracted from
   the reward as w * delta (the penalty baseline). Pass soft constraints only in
-  that mode; a penalty can't stand in for a hard constraint."""
+  that mode; a penalty can't stand in for a hard constraint. With hinge=True as
+  well, the penalty is w * sum of the raw violations max(0, c) instead of w *
+  delta: no normalization, clip, max_p or max over constraints (the
+  unnormalized penalty of e.g. LoComposition, arXiv 2606.15896)."""
 
   class CaTRunner(base_runner_cls):
     PENALTY_WEIGHT = penalty_weight  # None = CaT terminations
@@ -172,6 +187,7 @@ def make_cat_runner(
         env,
         CaT(constraints, device=env.unwrapped.device, **cat_kwargs),
         penalty_weight,
+        hinge,
       )
       super().__init__(env, train_cfg, log_dir, device, **kwargs)
 

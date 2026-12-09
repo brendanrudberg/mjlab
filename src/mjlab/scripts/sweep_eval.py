@@ -67,7 +67,9 @@ def run_info(run_dir: Path) -> dict:
   text = (run_dir / "params" / "agent.yaml").read_text()
   entropy = float(re.search(r"entropy_coef: ([0-9.e-]+)", text).group(1))  # type: ignore[union-attr]
   seed = int(re.search(r"^seed: (\d+)", text, re.M).group(1))  # type: ignore[union-attr]
-  method = re.search(r"_(cat|vanilla|penalized)(?:-[wp][0-9.]+)?_", run_dir.name)
+  method = re.search(
+    r"_(cat|vanilla|penalized|hinge)(?:-[a-z]+[0-9.]*)?_", run_dir.name
+  )
   assert method is not None, f"no method in run name {run_dir.name}"
   info = {"method": method.group(1), "entropy": entropy, "seed": seed}
   return info | {"penalty_weight": penalty_weight({**info, "run": run_dir.name})}
@@ -75,7 +77,11 @@ def run_info(run_dir: Path) -> dict:
 
 def penalty_weight(record: dict) -> float | None:
   """Penalized runs' penalty weight w, from the run name (..._penalized-w3_...);
-  1.0 (the default) when the name has none, None for other methods."""
+  1.0 (the default) when the name has none; the hinge baseline's alpha
+  (..._hinge-a0.1_...); None for other methods."""
+  if record["method"] == "hinge":  # the hinge baseline's alpha
+    a = re.search(r"_hinge-a([0-9.]+)_", record["run"])
+    return float(a.group(1)) if a else None
   if record["method"] != "penalized":
     return None
   w = re.search(r"_penalized-w([0-9.]+)_", record["run"])
