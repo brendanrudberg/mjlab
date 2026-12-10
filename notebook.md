@@ -1029,3 +1029,219 @@ retrain only if they degrade.
 setting; curriculum is step-based, so it matches final1 s3 through 5000).
 0.31 s/iteration alone, ~2.6 h. Sweep eval and push test at 30000, then
 upload to wandb (group long30k).
+
+## 2026-12-08 to 2026-12-09
+
+**30k penalized run** (long30k) finished in 2.6 h: error 0.137 m/s on -2 to
++5 m/s against 0.081 at its own iteration 5000, 0% falls, top speed unchanged
+at ~4.3 m/s; overshoots at low speeds. No gain from 6x the iterations. Its
+iteration-5000 numbers differ from final1 s3 (same seed): GPU training isn't
+bit-reproducible, so the "matched to 5000" comparison doesn't hold.
+
+**Literature check on penalized.** The CaT paper has no reward-penalty
+baseline. ETH's N-P3O PPO baseline uses squared hinges; LoComposition (arXiv
+2606.15896, 2026) uses a raw hinge sum, alpha in {0.1, 10, 50}, and CaT beat
+it there. Subtracting CaT's own normalised delta as a penalty looks new as a
+controlled ablation; the raw hinge was added as the literature baseline.
+Deeper search deferred.
+
+**Code** (all on cat-vs-vanilla, pushed):
+- a52826a: keyboard velocity teleop in play's native viewer (Up/W, Down/S
+  +-0.25 m/s, X zero, M back to sampled commands). The viser viewer already
+  has sliders.
+- 7adf1d4: hinge baseline (reward -= alpha * sum of max(0, c) * dt, no
+  normalisation or max_p), CaT max_p dial tasks (soft max_p 0.1 / 0.5), and
+  two tracking-reward swaps. Tests check each task differs from its base only
+  where intended.
+- 4309496, 52b182c, 69df396: run_info.yaml for every run, rebuilt from the
+  run's own commit and saved diff (task, runner, constraints with max_p and
+  ramp, CaT settings, penalty mode and weight, every reward term, sweep
+  purpose and decisions, selection result). Cross-checked against each run's
+  env.yaml. All 93 runs since 12-02 reconstruct; 21 archive_1env runs can't
+  (untracked cat.py on 11-18, corrupt saved diffs). c1_job.sh now writes the
+  record after each run. wandb uploads carry the record as config plus
+  run_info, env/agent yaml, git diff, eval JSONs and videos; existing runs are
+  updated in place with history kept.
+- c706ec1: wandb upload handles pre-12-02 runs with no method in their name.
+
+**Deviation:** the overnight queue (dial, then hinge and tracking swaps) was
+launched without asking first. Kept on request. From now on long queues wait
+for an explicit go.
+
+**Overnight queue** (seeds 3-7 unless noted, 5000 iterations, each method's
+final1 entropy; no failed jobs):
+- dial: penalized w = 0.3 / 3 / 10, CaT soft max_p = 0.1 / 0.5.
+- hinge_sweep: alpha 0.01 / 0.1 / 1, seeds 1-2, 3500 iterations. Scored -2 to
+  +4: 0.105 / 0.106 / 0.119 m/s, so alpha = 0.01 went to hinge_final.
+- swap: penalized with vanilla's Gaussian tracking term (penalized-gauss);
+  vanilla with CaT's tracking term (vanilla-prog).
+- Overload window check: final1 re-evaluated at 1 s and 5 s windows.
+
+**Results.** All groups scored on one command set, -2 to +4.5 m/s (the
+fastest group's range), so slower groups pay for unreached speeds and final1
+numbers are higher than on 12-07. Mean over 5 seeds, seed range in brackets
+(no bootstrap CIs yet).
+
+| group | error (m/s) | falls | top fwd | base_pitch viol. |
+|---|---|---|---|---|
+| final1 penalized, w 1 | 0.101 [0.087-0.123] | 0.22% | 4.4 | 6.1% |
+| hinge alpha 0.01 | 0.103 [0.090-0.117] | 0.29% | 4.5 | 59% |
+| penalized w 0.3 | 0.107 [0.087-0.133] | 0.13% | 4.4 | 19.5% |
+| penalized w 3 | 0.158 [0.140-0.173] | 0.13% | 3.7 | 0.8% |
+| vanilla + CaT tracking | 0.256 [0.242-0.276] | 0.07% | 3.2 | 0.0% |
+| CaT max_p 0.1 | 0.295 [0.274-0.317] | 0.38% | 3.3 | 0.0% |
+| final1 CaT, max_p 0.25 | 0.330 | 0.83% | 3.1 | 0.0% |
+| CaT max_p 0.5 | 0.333 | 132% | 3.6 | 0.1% |
+| penalized + Gaussian tracking | 0.433 | 2.5% | 4.3 | 23% |
+| final1 vanilla | 0.761 | 0.78% | 3.3 | 0.6% |
+| penalized w 10 | collapsed | 196% | 1.1 | 3.4% |
+
+(Falls over 100%: robots fell more than once per command.)
+
+- **The tracking reward, not the termination, explains most of CaT vs
+  vanilla.** Vanilla with CaT's tracking term beats final1 CaT (0.256 vs
+  0.330) with 0.07% falls; penalized with vanilla's term drops to 0.433. The
+  12-07 "CaT tracks better than vanilla" result mostly compares the two
+  tracking rewards. The paper must say so or give all methods the same
+  tracking term.
+- **Penalized vs CaT is a dial, and penalized's dial covers more.** CaT's
+  max_p never takes error below ~0.30 (0.5 destabilises). Penalized holds
+  ~0.10 up to w = 1; at w = 3 it nearly matches CaT's pitch compliance (0.8%)
+  and still tracks better (0.158), at 3.7 m/s top speed. w = 10 can't walk.
+- **The raw hinge tracks by ignoring base_pitch** (59% of steps violated).
+  CaT's normalisation (c / c_max, clip, max over constraints) is what makes
+  the penalty respect constraints at a usable weight.
+- **Overload window** (final1, scored -2 to +3, train window 2 s -> 1 s / 5 s):
+  penalized 0.084 -> 0.081 / 0.087, falls ~0.3% throughout; CaT 0.154 ->
+  0.169 / 0.189, falls 0.8 -> 3.2 / 3.5%; vanilla 0.259 -> 0.235 / 0.335,
+  falls 0.9 -> 2.3 / 3.5%. Only penalized is insensitive to the hardware
+  model's details.
+
+**Videos** (20 s at -2, -1, 0, 1, 2, 3, 4, 5 m/s; best seed per group by
+error on -2 to +4, reason in each run's videos/SELECTION.txt): final1 CaT s6,
+penalized s7, vanilla s4; long30k; each dial setting; both swaps; hinge_final
+s3. All attached to their wandb runs (refresh finished, no failures).
+
+**Method choice for the jump controller:** penalized, w = 1 (or w = 3 for
+CaT-level compliance at a cost of ~0.06 m/s error and top speed). User's call.
+
+**Next:** decide method and jump spec (apex heights, landing-force limit, one
+policy or separate); bootstrap CIs for the dial/swap groups; equal tracking
+term across methods for the paper comparison; CAD thigh mass properties.
+
+## 2026-12-09 (evening): CaP + CBF, lenient CaT, commanded jumping
+
+**Naming.** "Penalized" is now called CaP (constraints as penalties): CaT's
+task, rewards and normalised delta, subtracted from the reward as w * delta *
+dt instead of used as terminations. Only the largest violation counts per step
+(max over constraints, as in CaT); across steps penalties add up.
+
+**Why CaP beats CaT here (analysis).** With gamma = 0.996 (horizon ~250
+steps), a CaT violation at delta = 0.25 removes ~25% of the future value, ~60
+steps of reward; CaP at w = 1 costs 0.25 of one step's reward, ~250x less. An
+additive penalty can't be made as strict: past w ~ 4 the penalty exceeds the
+best tracking reward, steps go negative and ending the episode pays (w = 10
+collapsed, 196% falls). CaT clips at 0 and never hits this.
+
+**Built, tested, not run yet:**
+- CaP + CBF constraints (`Mjlab-Velocity-Flat-C1-Penalized-Cbf<alpha>`):
+  base_pitch and hip_bounds as -(dh/dt + alpha h) with analytic dh/dt
+  (pitch: dg/dt = g x omega, checked against finite differences). Other
+  constraints stay crossing constraints (timing, contact, velocity or action
+  limits with no smooth barrier). alpha = 10 and 20 chosen from
+  `logs/cbf/alpha_probe.py` before any CBF training: alpha <= 2 flags 30-99% of
+  a compliant policy's steps (CaT never crosses, yet fails the condition),
+  alpha = 50 ~ crossing. Scored on the original crossing limits. Queued last
+  tonight (5 seeds each).
+- Lenient CaT matched to CaP (`-CatMatched<max_p>`, max_p 0.001 / 0.003 / 0.01
+  ~ w 1 / 3 / 10, ramp from max_p/5). Not queued.
+
+**Jump task (CaP, w = 1).** `src/mjlab/tasks/velocity/mdp/jump.py`: a jump
+command (jumping flag, height, time since trigger) with a state machine IDLE ->
+ARMED -> FLIGHT -> LANDING, landing reward 100 x exp(-(apex - h)^2 / 0.05^2)
+paid at touchdown, potential-based shaping 50 x (gamma Phi' - Phi) with Phi the
+score of the predicted apex (Ng et al. 1999; Phi = 0 on terminal states so a
+fall pays it back). Velocity command and tracking reward keep running through
+jumps. Walking-gait constraints (air_time_min/max, swing_clearance) gated off
+during the jump. Eval `src/mjlab/scripts/jump_eval.py`; keyboard J and [ / ] in
+the native viewer; a Jump panel (height slider, Jump button, random-jumps
+checkbox) in viser.
+
+**Jump pilot** (base apex above liftoff, 0.05-0.25 m every 2-4 s from iteration
+1000, seed 1): learned 4-8 cm hops at every commanded height, no falls. vx held
+at 2 m/s (2.00 before, 2.03 after, 1.65 lowest); at 3 m/s the running stride's
+own flight counted as the jump (apex < 1 cm). Velocity error metric rose from
+0.31 to 1.59 by iteration 2500 against 0.76 for walking CaP: jumps cost
+tracking. Walking eval (no jumps): swing asymmetry 0.95 and step balance 0.37
+at +0.5 m/s, 0.72 at +1, 0.36 at -1: the lop-sided amble the user saw.
+
+**Jump batch 1** (base-height definition, one change each from the pilot,
+seed 1, plus the pilot's task at seed 2): no shaping; parabola tracking in
+flight (weight 6) instead of shaping; landing-force constraint (<= 3 body
+weights per foot, placeholder); min-rise (liftoff counts only if
+v_z^2/2g >= 3 cm, added after the pilot's iteration-1200 checkpoint counted
+stride flights as the jump). Mid-training (iteration ~2300): min-rise led
+(landing reward 0.20, ~0.08 m apex error per landing, vs 0.06-0.12 and
+~0.12-0.13 m for the rest) but had the highest velocity error. Final results:
+pending (finishing ~20:25).
+
+**Measurements behind batch 2:**
+- Whole-robot CoM (MuJoCo subtree_com of the root; matches the mass-weighted
+  body CoMs to 2e-6) sits 0.57 m above ground standing, 0.64-0.66 m walking at
+  1-2 m/s, ~0.31-0.33 m below the base.
+- Base-height apex can be gamed: extending the legs in flight raises the base
+  relative to the CoM (legs are 47% of the mass), ~0.09 m for 0.2 m of leg
+  extension. The pilot showed no sign of it (CoM rise 0.14-0.17 m standing,
+  larger than its 7-9 cm base rise).
+- Walking CaP (final1 s7) knees at -0.5..1 m/s: running RMS torque 0.74-0.96 of
+  the 43 N*m rating (hips 0.15-0.40), stance knee 1.27-1.53 rad (~85 deg).
+  At 2-4 m/s: stance knee 0.97-1.07 rad (p90 1.11-1.23), the running gait the
+  user likes. Correction: I first read the per-motor loads in joint order and
+  said the heat sat on the right leg; the actuator order is L hip, R hip,
+  L knee, R knee, so it's both knees.
+
+**Batch 2: the new jump controller** (`Mjlab-Velocity-Flat-C1-JumpNew*`, 3
+seeds, replaces a planned CoM-height rerun of all batch-1 variants). The
+user's design; several changes at once, so a controller design, not an
+ablation. Priority: smooth walking forward and backward; thermal headroom at
+-1..1 m/s.
+
+| | Batch 1 | Batch 2 |
+|---|---|---|
+| Jump height | base apex above its height at liftoff, 0.05-0.25 m | whole-robot CoM apex above the ground (user) |
+| Height range | fixed 0.05-0.25 m | curriculum: CoM apex 0.70 m to an upper bound 0.75 -> 1.05 m, +0.05 m every 500 iterations from 1000 to 4000 (rise 0.05-0.40 m above ~0.65 m walking CoM) |
+| Liftoff rule | first flight after the trigger (min-rise variant: >= 3 cm) | min-rise, CoM v_z^2/2g >= 3 cm |
+| Takeoff | within 0.8 s of the trigger | flexible window of 1.2 s (design A); landing score x exp(-t_takeoff / 2 s), a small reward for taking off earlier |
+| Jump frequency | every 2-4 s (jump reward up to ~67% of tracking per unit time) | every 5-10 s (up to ~27%), so jumping doesn't dominate the gait |
+| Walking constraints | off from the trigger to 0.3 s after touchdown (~30-50% of walking time) | off only from liftoff to 0.3 s after touchdown; on while preparing |
+| Symmetry | none | mirror-symmetry loss (L/R swap of joints and feet; rsl_rl Symmetry, mirror loss only, coefficient 1.0 untuned), off from the jump command to 1.0 s after touchdown |
+| Thermal | none | knee heat reward -0.15 x max(0, 1 - \|v_cmd\|/2) x sum over knees (tau / 43 N*m)^2, off in jumps and recovery: ~20% of perfect tracking at CaP's current low-speed knee load, zero from 2 m/s |
+| Jump reward form | per variant | picked from batch 1 by a rule fixed before its results: highest mean jump score (mean over eval settings of landed share x exp(-(apex err / 0.05)^2)) among shaping, no shaping, parabola (`logs/jump/select_reward.py`) |
+| Eval | jumps at 0.10-0.25 m rise | jumps at CoM apex 0.75 / 0.85 / 0.95 / 1.05 m; plus a walking section (no jumps) at -1, -0.5, 0.5, 1, 2 m/s: swing asymmetry, step balance, tracking error, knee load, knee angle |
+
+Thermal headroom went through three designs before training: an RMS-torque
+constraint (0.6 of rating at |v| <= 1 m/s; the user found the threshold
+arbitrary), a stance-knee angle limit loosening with speed (0.6 -> 1.25 rad;
+weak in CaP because only the largest violation counts and nothing pushes below
+the limit), then the knee heat reward (torque^2 is the heat itself; smooth,
+scales down with speed). It is a hand-weighted reward term outside CaP's
+constraint form, for the jump/hardware controller only; the walking method
+comparison keeps the 12-05 rule that motor limits live in the hardware model.
+
+**Process notes:**
+- Queue changes tonight: logs/jump/chain.sh (pilot -> batch 1 -> CBF) was
+  stopped after batch 1 started to swap batch 2 twice (CoM rerun, then the new
+  design); the five batch-1 runs kept running on their own. Current queue
+  `logs/jump/chain3.sh`: batch 1 wrap-up -> reward-form selection -> batch 2
+  -> CBF (alpha 20, 10). Expected done ~03:15, deadline 08:00.
+- Smoke runs for every new task; throwaway smoke folders deleted so they don't
+  reach wandb. New untracked files are git add -N'd so every run's saved diff
+  includes them. Nothing committed yet.
+- Literature for the jump design (to verify before citing): Ng et al. 1999
+  (shaping), Grzes 2017 (terminal potentials), legged_gym (exp kernels), Li et
+  al. ~2023 (Cassie jumping), Atanassov et al. ~2024 and Margolis et al. ~2021
+  (quadruped jumping), Mittal et al. 2024 (symmetry).
+
+**Next:** batch 1 final results and the selected reward form; batch 2 jump
+and walking evals (does symmetry fix the amble, does knee heat drop vs walking
+CaP); CBF results; then teleop the best policy (viser or native viewer).
