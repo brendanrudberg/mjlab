@@ -22,6 +22,7 @@ and files refreshed, history not re-logged.
 import argparse
 import importlib.util
 import json
+import re
 import tempfile
 from pathlib import Path
 
@@ -39,7 +40,18 @@ def _run_info(run_dir: Path) -> dict:
   assert spec is not None and spec.loader is not None
   module = importlib.util.module_from_spec(spec)
   spec.loader.exec_module(module)
-  return module.run_info(run_dir)
+  if module.METHOD_RE.search(run_dir.name):
+    return module.run_info(run_dir)
+  # Exploratory runs from before 2026-12-02 carry no method in their name.
+  text = (run_dir / "params" / "agent.yaml").read_text()
+  entropy = re.search(r"entropy_coef: ([0-9.e-]+)", text)
+  seed = re.search(r"^seed: (\d+)", text, re.M)
+  return {
+    "method": "unlabeled",
+    "entropy": float(entropy.group(1)) if entropy else float("nan"),
+    "seed": int(seed.group(1)) if seed else -1,
+    "penalty_weight": None,
+  }
 
 
 def _run_record():

@@ -62,14 +62,15 @@ def _load_compare_policies():
   return module
 
 
+METHOD_RE = re.compile(r"_(cat|vanilla|penalized|hinge)(?:-[a-z]+[0-9.]*)?_")
+
+
 def run_info(run_dir: Path) -> dict:
   """Method, entropy and seed of a run, from its folder name and agent.yaml."""
   text = (run_dir / "params" / "agent.yaml").read_text()
   entropy = float(re.search(r"entropy_coef: ([0-9.e-]+)", text).group(1))  # type: ignore[union-attr]
   seed = int(re.search(r"^seed: (\d+)", text, re.M).group(1))  # type: ignore[union-attr]
-  method = re.search(
-    r"_(cat|vanilla|penalized|hinge)(?:-[a-z]+[0-9.]*)?_", run_dir.name
-  )
+  method = METHOD_RE.search(run_dir.name)
   assert method is not None, f"no method in run name {run_dir.name}"
   info = {"method": method.group(1), "entropy": entropy, "seed": seed}
   return info | {"penalty_weight": penalty_weight({**info, "run": run_dir.name})}
