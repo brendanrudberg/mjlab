@@ -15,7 +15,11 @@ from mjlab.tasks.velocity.config.c1 import C1_CONSTRAINTS, FEET
 from mjlab.tasks.velocity.config.c1.checkpoint_actuation import apply_trained_actuation
 from mjlab.utils.wrappers import VideoRecorder
 
-TASK = "Mjlab-Velocity-Flat-C1"
+TASK = (
+  sys.argv[sys.argv.index("--task") + 1]
+  if "--task" in sys.argv
+  else "Mjlab-Velocity-Flat-C1"
+)
 ckpt = Path(sys.argv[1])
 steps = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2][0] != "-" else 1000
 # --cmd X commands a fixed forward speed X m/s (default: the play config's).

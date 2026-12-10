@@ -35,6 +35,9 @@ class ConstraintCfg:
   ramp: bool = True
   """Soft constraints: ramp max_p up from 1/start_horizon over ramp_steps
   (CaT's curriculum). Ignored when max_p == 1.0."""
+  gate: Callable[..., torch.Tensor] | None = None
+  """f(env) -> bool [B]: the constraint applies only where True (elsewhere it
+  counts as satisfied), e.g. walking-only limits switched off during a jump."""
 
 
 class CaT:
@@ -79,6 +82,8 @@ class CaT:
       c = cfg.func(env, **cfg.params).float()
       if c.ndim == 1:
         c = c.unsqueeze(1)
+      if cfg.gate is not None:
+        c = torch.where(cfg.gate(env)[:, None], c, -1.0)
       hinge += c.clamp(min=0.0).sum(dim=1)
       batch_max = c.max(dim=0, keepdim=True).values.clamp(min=1e-6)
       if name in self.running_max:
@@ -166,6 +171,7 @@ def make_cat_runner(
   constraints: dict[str, ConstraintCfg],
   penalty_weight: float | None = None,
   hinge: bool = False,
+  symmetry_cfg: dict | None = None,
   **cat_kwargs,
 ):
   """Return a runner class that trains with CaT. Use as runner_cls when registering a task.
@@ -176,13 +182,16 @@ def make_cat_runner(
   that mode; a penalty can't stand in for a hard constraint. With hinge=True as
   well, the penalty is w * sum of the raw violations max(0, c) instead of w *
   delta: no normalization, clip, max_p or max over constraints (the
-  unnormalized penalty of e.g. LoComposition, arXiv 2606.15896)."""
+  unnormalized penalty of e.g. LoComposition, arXiv 2606.15896). symmetry_cfg
+  is passed to rsl_rl's PPO (Symmetry extension) as algorithm.symmetry_cfg."""
 
   class CaTRunner(base_runner_cls):
     PENALTY_WEIGHT = penalty_weight  # None = CaT terminations
 
     def __init__(self, env, train_cfg: dict, log_dir=None, device="cpu", **kwargs):
       train_cfg["algorithm"]["class_name"] = "mjlab.rl.cat:CaTPPO"
+      if symmetry_cfg is not None:
+        train_cfg["algorithm"]["symmetry_cfg"] = dict(symmetry_cfg)
       env = CaTVecEnvWrapper(
         env,
         CaT(constraints, device=env.unwrapped.device, **cat_kwargs),

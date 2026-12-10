@@ -17,6 +17,7 @@ from mjlab.scripts._cli import maybe_print_top_level_help
 from mjlab.tasks.registry import list_tasks, load_env_cfg, load_rl_cfg, load_runner_cls
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
 from mjlab.tasks.velocity.mdp import UniformVelocityCommand
+from mjlab.tasks.velocity.mdp.jump import JumpCommand
 from mjlab.utils.os import get_wandb_checkpoint_path
 from mjlab.utils.torch import configure_torch_backends
 from mjlab.utils.wrappers import VideoRecorder
@@ -300,21 +301,42 @@ def run_play(task_id: str, cfg: PlayConfig):
 
 
 VX_STEP = 0.25  # m/s per key press
+JUMP_STEP = 0.05  # m per key press
 
 
 def velocity_keys(env) -> Callable[[int], None] | None:
   """Keyboard teleop for velocity tasks in the native viewer: Up/Down (or W/S)
   change the forward speed command by VX_STEP for every robot, X sets it to 0,
-  and M hands control back to the task's sampled commands."""
+  and M hands control back to the task's sampled commands. Jump tasks also get
+  J (jump now, at the set height; stops random jumps) and [ / ] (height -/+
+  JUMP_STEP)."""
   commands = env.unwrapped.command_manager
   if "twist" not in commands.active_terms:
     return None
   term = commands.get_term("twist")
   if not isinstance(term, UniformVelocityCommand):
     return None
-  state = {"vx": 0.0}
+  jump = None
+  if "jump" in commands.active_terms:
+    jump = commands.get_term("jump")
+    assert isinstance(jump, JumpCommand)
+  state = {"vx": 0.0, "h": 0.15}
+  if jump is not None:  # start mid-range, in the task's own height terms
+    lo, hi = jump.height_limits()
+    state["h"] = round((lo + hi) / 2, 2)
 
   def on_key(key: int) -> None:
+    if jump is not None and key == keys.KEY_J:
+      jump.manual_only = True
+      jump.manual_trigger = state["h"]
+      print(f"[teleop] jump {state['h']:.2f} m")
+      return
+    if jump is not None and key in (keys.KEY_LEFT_BRACKET, keys.KEY_RIGHT_BRACKET):
+      step = JUMP_STEP if key == keys.KEY_RIGHT_BRACKET else -JUMP_STEP
+      lo, hi = jump.height_limits()
+      state["h"] = min(max(state["h"] + step, lo), hi)
+      print(f"[teleop] jump height {state['h']:.2f} m")
+      return
     if key in (keys.KEY_UP, keys.KEY_W):
       state["vx"] += VX_STEP
     elif key in (keys.KEY_DOWN, keys.KEY_S):
@@ -323,6 +345,8 @@ def velocity_keys(env) -> Callable[[int], None] | None:
       state["vx"] = 0.0
     elif key == keys.KEY_M:
       term.manual_command = None
+      if jump is not None:
+        jump.manual_only = False
       print("[teleop] sampled commands")
       return
     else:
@@ -331,6 +355,8 @@ def velocity_keys(env) -> Callable[[int], None] | None:
     print(f"[teleop] vx command {state['vx']:+.2f} m/s")
 
   print("[teleop] Up/W faster, Down/S slower, X stop, M sampled commands")
+  if jump is not None:
+    print("[teleop] J jump, [ / ] jump height")
   return on_key
 
 

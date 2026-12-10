@@ -58,9 +58,24 @@ METHOD_FILES = (
 LABEL_TASKS = [
   (r"cat-hwpen.*", "Mjlab-Velocity-Flat-C1-HwPenalty"),
   (r"cat-p([0-9.]+)", "Mjlab-Velocity-Flat-C1-Pmax{0}"),
+  (r"cat-m([0-9.]+)", "Mjlab-Velocity-Flat-C1-CatMatched{0}"),
   (r"cat", "Mjlab-Velocity-Flat-C1"),
   (r"penalized-w([0-9.]+)", "Mjlab-Velocity-Flat-C1-Penalized-W{0}"),
   (r"penalized-gauss", "Mjlab-Velocity-Flat-C1-Penalized-Gauss"),
+  (r"penalized-cbf([0-9.]+)", "Mjlab-Velocity-Flat-C1-Penalized-Cbf{0}"),
+  (r"penalized-jump", "Mjlab-Velocity-Flat-C1-Jump"),
+  (r"penalized-jumpnoshape", "Mjlab-Velocity-Flat-C1-Jump-NoShape"),
+  (r"penalized-jumpparabola", "Mjlab-Velocity-Flat-C1-Jump-Parabola"),
+  (r"penalized-jumpland", "Mjlab-Velocity-Flat-C1-Jump-Land"),
+  (r"penalized-jumpminrise", "Mjlab-Velocity-Flat-C1-Jump-MinRise"),
+  (r"penalized-jcom", "Mjlab-Velocity-Flat-C1-JumpCom"),
+  (r"penalized-jnew", "Mjlab-Velocity-Flat-C1-JumpNew"),
+  (r"penalized-jnewnoshape", "Mjlab-Velocity-Flat-C1-JumpNew-NoShape"),
+  (r"penalized-jnewparabola", "Mjlab-Velocity-Flat-C1-JumpNew-Parabola"),
+  (r"penalized-jcomnoshape", "Mjlab-Velocity-Flat-C1-JumpCom-NoShape"),
+  (r"penalized-jcomparabola", "Mjlab-Velocity-Flat-C1-JumpCom-Parabola"),
+  (r"penalized-jcomland", "Mjlab-Velocity-Flat-C1-JumpCom-Land"),
+  (r"penalized-jcomminrise", "Mjlab-Velocity-Flat-C1-JumpCom-MinRise"),
   (r"penalized", "Mjlab-Velocity-Flat-C1-Penalized"),
   (r"hinge-a([0-9.]+)", "Mjlab-Velocity-Flat-C1-Hinge-A{0}"),
   (r"vanilla-prog", "Mjlab-Velocity-Flat-C1-Vanilla-Prog"),
@@ -189,6 +204,146 @@ SWEEPS: list[tuple[str, dict]] = [
     },
   ),
   (
+    "_cbf_",
+    {
+      "purpose": "CaP (penalized, w = 1) with base_pitch and hip_bounds as"
+      " control barrier function constraints, -(dh/dt + alpha * h), seeds"
+      " 3-7, 5000 iterations, penalized's entropy; compared with final1"
+      " penalized (crossing constraints, the alpha -> inf limit).",
+      "decisions": [
+        "Only base_pitch and hip_bounds converted: smooth state constraints"
+        " with analytic dh/dt; the rest stay crossing constraints.",
+        "First-order CBF as a penalty on the state (pitch has relative"
+        " degree 2 to torque; a penalty needs no feasibility, so no HOCBF).",
+        "alpha 10 and 20 chosen 2026-12-09 from logs/cbf/alpha_probe.py on"
+        " final1 CaT s6 and penalized s7, before any CBF training.",
+        "Scored on the original crossing constraints (sweep_eval uses"
+        " c1_constraints()).",
+      ],
+      "notebook": ["2026-12-09"],
+    },
+  ),
+  (
+    "_jumppilot_",
+    {
+      "purpose": "First commanded-jump pilot: CaP (w = 1) on the jump task,"
+      " one seed, 5000 iterations, penalized's entropy; jumps on from"
+      " iteration 1000.",
+      "decisions": [
+        "Jump height = base apex above the base height at liftoff (ballistic,"
+        " v_z^2 / 2g), commanded 0.05-0.25 m every 2-4 s.",
+        "Landing reward 100 x exp(-(apex - h)^2 / 0.05^2) at touchdown, plus"
+        " potential-based shaping 50 x (gamma Phi' - Phi), Phi = the same"
+        " score of the predicted apex; Phi = 0 on terminal states.",
+        "air_time_min, air_time_max, swing_clearance gated off from trigger"
+        " to 0.3 s after touchdown; other constraints unchanged.",
+        "Velocity command and tracking reward unchanged during jumps.",
+        "Trained from scratch, not fine-tuned from a walking checkpoint.",
+      ],
+      "notebook": ["2026-12-09"],
+    },
+  ),
+  (
+    "_jumpvar_",
+    {
+      "purpose": "Jump variants, one change each from the jump pilot"
+      " (Mjlab-Velocity-Flat-C1-Jump), seeds 1-2, 5000 iterations: no"
+      " shaping; parabola tracking instead of shaping; plus a landing-force"
+      " constraint. Also the pilot's task at seed 2.",
+      "decisions": [
+        "Parabola: exp(-(z - z_ref)^2 / 0.05^2) in flight, z_ref the"
+        " ballistic path peaking at the commanded height, weight 6 (~2.0"
+        " per 0.15 m jump, the landing reward's scale).",
+        "Landing force: each foot's force <= 3 body weights (547 N),"
+        " placeholder until the hardware limit is known; only inside the"
+        " jump window; a CaP soft constraint like the others.",
+        "MinRise added after the pilot's iteration-1200 checkpoint counted"
+        " running-stride flights (apex 0-2 cm) as the jump: a flight is the"
+        " jump's liftoff only if v_z^2 / 2g >= 0.03 m.",
+        "Queued 2026-12-09 at the user's request, before the pilot's result.",
+      ],
+      "notebook": ["2026-12-09"],
+    },
+  ),
+  (
+    "_jumpcom_",
+    {
+      "purpose": "Jump variants with the command as the whole robot's"
+      " centre-of-mass apex above the ground (0.70-0.90 m) instead of the"
+      " base's rise above liftoff: JumpCom, -NoShape, -Parabola, -Land,"
+      " -MinRise at seed 1 and -MinRise at seed 2; 5000 iterations,"
+      " penalized's entropy.",
+      "decisions": [
+        "User's choice 2026-12-09: CoM height relative to ground level, not"
+        " to takeoff height; base-height apex could be inflated by leg"
+        " extension in flight.",
+        "Range 0.70-0.90 m: walking CoM is 0.64-0.66 m at 1-2 m/s (0.57 m"
+        " standing), so it keeps 0.05-0.25 m of rise above walking CoM.",
+        "All five variants rather than only batch 1's best, since the"
+        " ranking may change with the definition; min-rise (leading in"
+        " batch 1 at iteration ~2300) gets a second seed. Run before the"
+        " CBF comparison at the user's request.",
+      ],
+      "notebook": ["2026-12-09"],
+    },
+  ),
+  (
+    "_jumpnew_",
+    {
+      "purpose": "New jump controller design (user, 2026-12-09), replacing"
+      " the queued CoM batch: CaP with mirror symmetry, a low-speed thermal"
+      " constraint, CoM-height jumps with a flexible takeoff window, fewer"
+      " jumps. Priority: smooth walking forward and backward. 3 seeds,"
+      " 5000 iterations, penalized's entropy.",
+      "decisions": [
+        "Jump height = whole-robot CoM apex above the ground; liftoff counts"
+        " only if CoM v_z^2/2g >= 0.03 m.",
+        "Height curriculum (user): CoM apex 0.70 m to an upper bound growing"
+        " 0.75 -> 1.05 m by 0.05 m every 500 iterations from 1000 to 4000"
+        " (rises 0.05-0.40 m above ~0.65 m walking CoM). Eval at 0.75, 0.85,"
+        " 0.95, 1.05 m.",
+        "Flexible takeoff window 1.2 s (design A); landing score x"
+        " exp(-t_takeoff / 2.0 s), a small incentive to take off early.",
+        "Jumps every 5-10 s (was 2-4 s): at most ~27% of tracking reward per"
+        " unit time, so jumping doesn't dominate the gait.",
+        "Walking constraints (air time min/max, swing clearance) off only"
+        " from liftoff to 0.3 s after touchdown; on while preparing.",
+        "Mirror symmetry (L/R swap; mirror loss, coefficient 1.0, untuned),"
+        " off from the jump command to 1.0 s after touchdown.",
+        "Thermal headroom via a knee heat reward (user's choice, over an"
+        " RMS-torque constraint and a knee-angle constraint): -0.15 * s(v) *"
+        " sum over knees (tau / 43 N*m)^2, s(v) = max(0, 1 - |cmd vx| / 2"
+        " m/s), off in jumps and recovery. CaP final1 s7 knees run ~0.8 of"
+        " rating at low speed, so it costs ~20% of perfect tracking there."
+        " A hand-weighted reward term, outside CaP's constraint form; jump"
+        " controller only.",
+        "Jump reward form (shaping / no shaping / parabola) picked from jump"
+        " batch 1 by a rule fixed before its results: highest mean jump"
+        " score, score = mean over jump_eval settings of landed share x"
+        " exp(-(apex err / 0.05)^2).",
+        "Several changes at once: a controller design, not an ablation.",
+      ],
+      "notebook": ["2026-12-09"],
+    },
+  ),
+  (
+    "_matched_",
+    {
+      "purpose": "Lenient CaT strength-matched to CaP: soft max_p ~ w / 1000"
+      " (0.001 ~ w 1, 0.003 ~ w 3, 0.01 ~ w 10), seeds 3-7, 5000"
+      " iterations, CaT's entropy; tests whether termination vs penalty"
+      " matters at equal per-violation cost.",
+      "decisions": [
+        "Matching: CaT cost ~ max_p / (1 - gamma) = 250 max_p steps of"
+        " reward (gamma 0.996); CaP cost 0.25 w steps. Approximate: CaT's"
+        " cost scales with the state's value.",
+        "Ramp starts at max_p / 5 (start_horizon = 5 / max_p), CaP's 5x"
+        " span; CaT's default start p = 1/20 would ramp down for these max_p.",
+      ],
+      "notebook": ["2026-12-09"],
+    },
+  ),
+  (
     "_swap_",
     {
       "purpose": "Tracking-reward swaps, one change each: penalized with"
@@ -282,6 +437,12 @@ def dump(task_choices: str) -> dict:
     )
     out["penalty_weight"] = weight
     out["penalty_mode"] = None if weight is None else ("hinge" if hinge else "delta")
+    sym = cells.get("symmetry_cfg")
+    out["symmetry_cfg"] = (
+      None
+      if sym is None
+      else _plain({k: (_name(v) if callable(v) else v) for k, v in sym.items()})
+    )
     sig = inspect.signature(cat_mod.CaT.__init__)
     kw = {
       k: p.default
@@ -297,6 +458,7 @@ def dump(task_choices: str) -> dict:
         "max_p": getattr(c, "max_p", None),
         "ramp": getattr(c, "ramp", None),
         "hard": getattr(c, "max_p", 0) >= 1.0,
+        "gate": getattr(getattr(c, "gate", None), "__name__", None),
       }
       for k, c in cells["constraints"].items()
     }

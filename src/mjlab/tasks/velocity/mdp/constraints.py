@@ -146,6 +146,50 @@ def base_pitch(env, limit: float, asset_cfg: SceneEntityCfg = _ROBOT) -> torch.T
   return torch.abs(asset.data.projected_gravity_b[:, 0]) - limit
 
 
+def foot_force(env, sensor_name: str, limit: float) -> torch.Tensor:
+  """Each foot's ground reaction force magnitude above `limit` N. [B, 2]"""
+  contact: ContactSensor = env.scene[sensor_name]
+  assert contact.data.force is not None
+  return contact.data.force.norm(dim=-1) - limit
+
+
+# Control barrier function forms (2026-12-09) --------------------------------
+# For a safe set h(x) >= 0, the CBF condition dh/dt + alpha * h >= 0 lets the
+# state approach the boundary no faster than exponentially, with rate alpha.
+# These return its violation -(dh/dt + alpha * h): > 0 when the state is moving
+# toward the boundary too fast, even while still inside it. As alpha -> inf the
+# condition reduces to h >= 0, the crossing constraint above (CaT's c_max
+# normalization removes the scale). dh/dt is analytic from the state's
+# velocities, so no previous-step state is kept.
+
+
+def base_pitch_cbf(
+  env, limit: float, alpha: float, asset_cfg: SceneEntityCfg = _ROBOT
+) -> torch.Tensor:
+  """CBF form of base_pitch: h = limit - |g_x|, g = gravity in the base frame
+  (g_x = sin(pitch)); dg/dt = g x omega_b for constant world gravity."""
+  asset: Entity = env.scene[asset_cfg.name]
+  g = asset.data.projected_gravity_b
+  gx = g[:, 0]
+  gx_dot = torch.linalg.cross(g, asset.data.root_link_ang_vel_b, dim=-1)[:, 0]
+  h = limit - torch.abs(gx)
+  h_dot = -torch.sign(gx) * gx_dot
+  return -(h_dot + alpha * h)
+
+
+def joint_bounds_cbf(
+  env, lower: float, upper: float, alpha: float, asset_cfg: SceneEntityCfg = _ROBOT
+) -> torch.Tensor:
+  """CBF form of joint_bounds, one barrier per side: h = q - lower and
+  h = upper - q. Shape [B, 2k]."""
+  asset: Entity = env.scene[asset_cfg.name]
+  q = asset.data.joint_pos[:, asset_cfg.joint_ids]
+  qd = asset.data.joint_vel[:, asset_cfg.joint_ids]
+  below = -(qd + alpha * (q - lower))
+  above = -(-qd + alpha * (upper - q))
+  return torch.cat([below, above], dim=1)
+
+
 # Gait (soft) ------------------------------------------------------------------
 
 

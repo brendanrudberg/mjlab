@@ -11,9 +11,11 @@ job() {
     vanilla) task=Mjlab-Velocity-Flat-C1-Vanilla ;;
     penalized) task=Mjlab-Velocity-Flat-C1-Penalized ;;
     penalized-w*) task=Mjlab-Velocity-Flat-C1-Penalized-W${method#penalized-w} ;;
+    cat-m*) task=Mjlab-Velocity-Flat-C1-CatMatched${method#cat-m} ;;
     cat-p*) task=Mjlab-Velocity-Flat-C1-Pmax${method#cat-p} ;;
     hinge-a*) task=Mjlab-Velocity-Flat-C1-Hinge-A${method#hinge-a} ;;
     penalized-gauss) task=Mjlab-Velocity-Flat-C1-Penalized-Gauss ;;
+    penalized-cbf*) task=Mjlab-Velocity-Flat-C1-Penalized-Cbf${method#penalized-cbf} ;;
     vanilla-prog) task=Mjlab-Velocity-Flat-C1-Vanilla-Prog ;;
     *) echo "unknown method $method" >&2; return 1 ;;
   esac

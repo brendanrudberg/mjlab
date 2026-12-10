@@ -157,3 +157,67 @@ def test_tracking_swaps_change_only_the_tracking_term(task, base, donor):
   t.rewards[track] = b.rewards[track]
   assert yaml.dump(t) == yaml.dump(b)
   assert load_runner_cls(task) is load_runner_cls(base)
+
+
+@pytest.mark.parametrize("a", [10.0, 20.0])
+def test_cbf_tasks_differ_only_in_pitch_and_hip_constraints(a):
+  from mjlab.tasks.velocity.config.c1 import c1_soft_constraints_cbf
+
+  task = f"Mjlab-Velocity-Flat-C1-Penalized-Cbf{a:g}"
+  assert yaml.dump(load_env_cfg(task)) == yaml.dump(
+    load_env_cfg("Mjlab-Velocity-Flat-C1")
+  )
+  runner = load_runner_cls(task)
+  assert runner is not None and runner.PENALTY_WEIGHT == PENALTY_WEIGHT  # type: ignore[attr-defined]
+  cbf = c1_soft_constraints_cbf(a)
+  changed = {"base_pitch": "base_pitch_cbf", "hip_bounds": "hip_bounds_cbf"}
+  assert set(cbf) == {changed.get(k, k) for k in C1_SOFT_CONSTRAINTS}
+  for k, new in changed.items():
+    assert cbf[new].params == {**C1_SOFT_CONSTRAINTS[k].params, "alpha": a}
+    assert cbf[new].max_p == C1_SOFT_CONSTRAINTS[k].max_p
+
+
+def _planar_env(pitch: float, pitch_rate: float, q: list, qd: list):
+  s, c = torch.sin(torch.tensor(pitch)), torch.cos(torch.tensor(pitch))
+  data = SimpleNamespace(
+    projected_gravity_b=torch.stack([s, torch.tensor(0.0), -c])[None],
+    root_link_ang_vel_b=torch.tensor([[0.0, pitch_rate, 0.0]]),
+    joint_pos=torch.tensor([q]),
+    joint_vel=torch.tensor([qd]),
+  )
+  return SimpleNamespace(scene={"robot": SimpleNamespace(data=data)})
+
+
+def test_cbf_constraints_flag_fast_approach_inside_the_limit():
+  from mjlab.managers.scene_entity_config import SceneEntityCfg
+
+  # |sin(pitch)| = 0.2 < 0.3: inside the limit, so the crossing form is quiet.
+  slow = _planar_env(0.2014, 0.1, [0.0], [0.0])
+  fast = _planar_env(0.2014, 3.0, [0.0], [0.0])
+  assert cstr.base_pitch(slow, limit=0.3) < 0
+  assert cstr.base_pitch_cbf(slow, limit=0.3, alpha=10.0) < 0
+  # Pitching toward the limit at 3 rad/s: dh/dt ~ -2.9 > alpha * h = 1.0.
+  assert cstr.base_pitch_cbf(fast, limit=0.3, alpha=10.0) > 0
+  # Same pitch rate away from the limit (negative pitch moving to 0) is safe.
+  away = _planar_env(-0.2014, 3.0, [0.0], [0.0])
+  assert cstr.base_pitch_cbf(away, limit=0.3, alpha=10.0) < 0
+  # Hip 0.1 rad inside the upper bound, closing at 2 rad/s > alpha * 0.1 = 1.
+  cfg = SceneEntityCfg("robot")
+  cfg.joint_ids = [0]
+  env = _planar_env(0.0, 0.0, [0.25], [2.0])
+  c = cstr.joint_bounds_cbf(env, lower=-1.15, upper=0.35, alpha=10.0, asset_cfg=cfg)
+  assert c.shape == (1, 2) and c[0, 0] < 0 and c[0, 1] > 0
+
+
+@pytest.mark.parametrize("p", [0.001, 0.003, 0.01])
+def test_matched_cat_ramps_up_from_a_fifth_of_max_p(p):
+  from mjlab.rl.cat import CaT, ConstraintCfg
+
+  task = f"Mjlab-Velocity-Flat-C1-CatMatched{p:g}"
+  assert yaml.dump(load_env_cfg(task)) == yaml.dump(
+    load_env_cfg("Mjlab-Velocity-Flat-C1")
+  )
+  cat = CaT({}, device="cpu", start_horizon=5.0 / p)
+  cfg = ConstraintCfg(lambda env: torch.zeros(1), max_p=p)
+  assert cat.current_max_p(cfg, 0) == pytest.approx(p / 5)
+  assert cat.current_max_p(cfg, cat.ramp_steps) == pytest.approx(p)

@@ -29,7 +29,7 @@ from mjlab.sensor import (
   TerrainHeightSensorCfg,
 )
 from mjlab.tasks.velocity import mdp
-from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
+from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg, jump
 from mjlab.tasks.velocity.mdp.motor_overload import MotorOverload, motor_load
 from mjlab.tasks.velocity.velocity_env_cfg import make_velocity_env_cfg
 
@@ -355,4 +355,154 @@ def caltech_c1_flat_vanilla_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   cfg = caltech_c1_flat_env_cfg(play=play)
   cfg.scene.sensors = (cfg.scene.sensors or ()) + (SELF_COLLISION_SENSOR,)
   cfg.rewards = vanilla_shaped_rewards()
+  return cfg
+
+
+# ---------------------------------------------------------------------------
+# Commanded jumps (2026-12-09): the CaT/CaP task plus a jump command. The
+# velocity command and tracking reward are unchanged, so the robot is asked to
+# hold its forward speed through the jump.
+# ---------------------------------------------------------------------------
+# Jumps start after 1000 iterations (CaT's constraint ramp length), once the
+# robot walks.
+JUMP_START_STEP = 1000 * 24
+# Reward scale: tracking pays <= 1 per step (x dt 0.02 -> 0.02). A perfect
+# landing pays 100 x 0.02 = 2.0, two seconds of perfect tracking; jumps come
+# every 2-4 s. Shaping telescopes to at most 50 x 0.02 = 1.0 per jump.
+JUMP_LANDING_WEIGHT = 100.0
+JUMP_SHAPING_WEIGHT = 50.0
+JUMP_GAMMA = 0.996  # the agent's discount (rl_cfg); shaping must use the same
+
+
+def caltech_c1_flat_jump_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  cfg = caltech_c1_flat_env_cfg(play=play)
+  cfg.commands["jump"] = jump.JumpCommandCfg(
+    resampling_time_range=(2.0, 4.0),
+    start_step=0 if play else JUMP_START_STEP,
+  )
+  for group in ("actor", "critic"):
+    cfg.observations[group].terms["jump_command"] = ObservationTermCfg(
+      func=envs_mdp.generated_commands, params={"command_name": "jump"}
+    )
+  cfg.observations["critic"].terms["jump_phase"] = ObservationTermCfg(
+    func=jump.jump_phase, params={"command_name": "jump"}
+  )
+  cfg.rewards["jump_landing"] = RewardTermCfg(
+    func=jump.jump_landing,
+    weight=JUMP_LANDING_WEIGHT,
+    params={"command_name": "jump"},
+  )
+  cfg.rewards["jump_shaping"] = RewardTermCfg(
+    func=jump.jump_shaping,
+    weight=JUMP_SHAPING_WEIGHT,
+    params={"command_name": "jump", "gamma": JUMP_GAMMA},
+  )
+  return cfg
+
+
+# Jump variants (2026-12-09), one change each from caltech_c1_flat_jump_env_cfg.
+# Parabola: the user's suggestion; per-step score in flight. A 0.15 m jump flies
+# ~0.35 s (17 steps), so weight 6 pays ~6 x 0.02 x 17 = 2.0, the landing
+# reward's scale.
+JUMP_PARABOLA_WEIGHT = 6.0
+
+
+def caltech_c1_flat_jump_noshape_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Landing reward only: no shaping."""
+  cfg = caltech_c1_flat_jump_env_cfg(play=play)
+  del cfg.rewards["jump_shaping"]
+  return cfg
+
+
+def caltech_c1_flat_jump_parabola_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Shaping replaced by tracking the commanded ballistic path in flight."""
+  cfg = caltech_c1_flat_jump_noshape_env_cfg(play=play)
+  cfg.rewards["jump_parabola"] = RewardTermCfg(
+    func=jump.jump_parabola,
+    weight=JUMP_PARABOLA_WEIGHT,
+    params={"command_name": "jump", "std": 0.05},
+  )
+  return cfg
+
+
+# Minimum liftoff (2026-12-09): the pilot at iteration 1200 counted running-
+# stride flights (apex 0-2 cm) as the jump, using up the command. Here a flight
+# counts only if v_z^2 / 2g >= 3 cm at liftoff.
+JUMP_MIN_RISE = 0.03
+
+
+def caltech_c1_flat_jump_minrise_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  cfg = caltech_c1_flat_jump_env_cfg(play=play)
+  jump_cmd = cfg.commands["jump"]
+  assert isinstance(jump_cmd, jump.JumpCommandCfg)
+  jump_cmd.min_rise = JUMP_MIN_RISE
+  return cfg
+
+
+# CoM height (2026-12-09, user's choice): the command is the whole robot's
+# centre-of-mass apex above the ground instead of the base's rise above its
+# liftoff height, which leg extension in flight could inflate. Walking CoM is
+# 0.64-0.66 m at 1-2 m/s and 0.57 m standing (pilot policy, logs probe), so
+# 0.70-0.90 m keeps the old 0.05-0.25 m of rise above walking CoM.
+JUMP_COM_HEIGHT_RANGE = (0.70, 0.90)
+
+
+def with_com_height(cfg: ManagerBasedRlEnvCfg) -> ManagerBasedRlEnvCfg:
+  jump_cmd = cfg.commands["jump"]
+  assert isinstance(jump_cmd, jump.JumpCommandCfg)
+  jump_cmd.height_ref = "com_ground"
+  jump_cmd.height_range = JUMP_COM_HEIGHT_RANGE
+  return cfg
+
+
+# New jump controller (2026-12-09, user's design; see run_record "_jumpnew_"):
+# CoM-height jumps with a flexible 1.2 s takeoff window and an early-takeoff
+# incentive, jumps every 5-10 s, recovery flag for the symmetry mask.
+JUMP_NEW_PERIOD = (5.0, 10.0)
+JUMP_NEW_TAKEOFF_S = 1.2
+JUMP_NEW_EARLY_TAU = 2.0
+JUMP_NEW_RECOVERY_S = 1.0
+# Knee heat (user, 2026-12-09, for thermal headroom at -1..1 m/s; chosen over
+# an RMS-torque constraint and a knee-angle constraint): -w * s(v) * sum over
+# knees (tau / 43 N*m)^2, s(v) = max(0, 1 - |vx| / 2 m/s). CaP final1 s7 knees
+# run ~0.8 of rating at low speed (sum ~1.3), so w = 0.15 costs ~0.2 per step,
+# ~20% of perfect tracking; halving the heat halves the cost.
+KNEE_HEAT_WEIGHT = -0.15
+# Height curriculum (user, 2026-12-09): rises up to 0.40 m above walking CoM
+# (~0.65 m), i.e. CoM apex 0.70 m to 1.05 m; the upper bound grows by 0.05 m
+# every 500 iterations from when jumps start (iteration 1000) to 4000.
+JUMP_NEW_HEIGHT_STAGES = tuple(
+  ((1000 + 500 * k) * 24, 0.70, round(0.75 + 0.05 * k, 2)) for k in range(7)
+)
+
+
+def caltech_c1_flat_jump_new_env_cfg(
+  play: bool = False, reward: str = "shaping"
+) -> ManagerBasedRlEnvCfg:
+  base = {
+    "shaping": caltech_c1_flat_jump_env_cfg,
+    "noshape": caltech_c1_flat_jump_noshape_env_cfg,
+    "parabola": caltech_c1_flat_jump_parabola_env_cfg,
+  }[reward]
+  cfg = with_com_height(base(play=play))
+  jump_cmd = cfg.commands["jump"]
+  assert isinstance(jump_cmd, jump.JumpCommandCfg)
+  jump_cmd.min_rise = JUMP_MIN_RISE
+  jump_cmd.resampling_time_range = JUMP_NEW_PERIOD
+  jump_cmd.max_takeoff_s = JUMP_NEW_TAKEOFF_S
+  jump_cmd.early_tau = JUMP_NEW_EARLY_TAU
+  jump_cmd.recovery_s = JUMP_NEW_RECOVERY_S
+  if play:  # full range when playing or evaluating
+    jump_cmd.height_range = (0.70, JUMP_NEW_HEIGHT_STAGES[-1][2])
+  else:
+    jump_cmd.height_range = JUMP_NEW_HEIGHT_STAGES[0][1:]
+    jump_cmd.height_stages = JUMP_NEW_HEIGHT_STAGES
+  cfg.observations["critic"].terms["jump_recovery"] = ObservationTermCfg(
+    func=jump.jump_recovery, params={"command_name": "jump"}
+  )
+  cfg.rewards["knee_heat"] = RewardTermCfg(
+    func=jump.knee_heat,
+    weight=KNEE_HEAT_WEIGHT,
+    params={"rated_torque": RATED_TORQUE, "fast_speed": 2.0},
+  )
   return cfg
