@@ -65,6 +65,11 @@ class UniformVelocityCommand(CommandTerm):
   def command(self) -> torch.Tensor:
     return self.vel_command_b
 
+  @property
+  def joystick_active(self) -> bool:
+    """Whether the viewer's velocity sliders (Twist > Enable) are on."""
+    return self._joystick_enabled is not None and bool(self._joystick_enabled.value)
+
   def _update_metrics(self) -> None:
     max_command_time = self.cfg.resampling_time_range[1]
     max_command_step = max_command_time / self._env.step_dt
@@ -252,7 +257,8 @@ class UniformVelocityCommand(CommandTerm):
       idx = self._joystick_get_env_idx()
       for i, s in enumerate(self._joystick_sliders):
         self.vel_command_b[idx, i] = s.value
-    if self.manual_command is not None:
+    # Teleop keys apply unless the viewer's sliders are enabled (sliders win).
+    if self.manual_command is not None and not self.joystick_active:
       self.vel_command_b[:] = torch.tensor(
         self.manual_command, device=self.vel_command_b.device
       )

@@ -92,7 +92,9 @@ class JumpCommand(CommandTerm):
     at that height) and a Random jumps checkbox (off once you jump by hand)."""
     lo, hi = self.height_limits()
     with server.gui.add_folder(name.capitalize()):
-      random_jumps = server.gui.add_checkbox("Random jumps", initial_value=True)
+      random_jumps = server.gui.add_checkbox(
+        "Random jumps", initial_value=not self.manual_only
+      )
       height = server.gui.add_slider(
         "Height (m)",
         min=lo,
