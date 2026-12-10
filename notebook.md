@@ -1245,3 +1245,97 @@ comparison keeps the 12-05 rule that motor limits live in the hardware model.
 **Next:** batch 1 final results and the selected reward form; batch 2 jump
 and walking evals (does symmetry fix the amble, does knee heat drop vs walking
 CaP); CBF results; then teleop the best policy (viser or native viewer).
+
+**Later on 12-09 (20:30-23:00).**
+
+Batch 1 results and the reward-form selection:
+- The rule picked no shaping for batch 2, by mean jump score on the 0..3 m/s
+  evals: no shaping 0.164 (1 run), shaping 0.084 (pilot s1 0.058, s2 0.110),
+  parabola 0.043. These evals are kept as `jump_eval_5000_0to3.json`.
+- Re-evaluated with -1 m/s added and each run on its own task:
+
+  | Run | Jump score | Landed |
+  |---|---|---|
+  | min-rise | **0.225** | 94% |
+  | landing force | 0.205 | 100% |
+  | no shaping | 0.175 | 100% |
+  | pilot task, s2 | 0.146 | 94% |
+  | pilot task, s1 | 0.078 | 98% |
+  | parabola | 0.039 | 95% |
+
+- All batch-1 runs jump backward at -1 m/s: 96-100% land, CoM rise
+  0.07-0.16 m.
+- Only landing force scaled height with the command (0.21 m of a commanded
+  0.25 m rise at 1 m/s).
+- One seed per variant, and the pilot task's two seeds differ ~2x, so the
+  ranking is suggestive.
+
+Batch 2 change:
+- Restarted at 20:45 with the landing-force constraint added (user), after
+  batch 1 showed it best on the first eval. The first launch, without it,
+  was stopped at ~550 iterations and its folders deleted.
+- Its records note the change; the code is in commit cc17f22.
+- Mid-training, the three seeds agreed closely (landing reward 0.18-0.19,
+  ~0.03 m apex error by the CoM measure). That is not comparable with
+  batch 1's base-height errors.
+
+Eval bugs found and fixed:
+- **Wrong task for min-rise.** Batch 1's first evals used the base jump task
+  for every run. Min-rise's liftoff rule therefore wasn't applied, and its
+  eval counted stride flights as jumps (score 0.047 then, 0.225 with its own
+  task). Its first videos had the same problem and were re-recorded with
+  its own task.
+- **Knee-load indexing.** The overload model stores motors in actuator
+  order (L hip, R hip, L knee, R knee). The walking section indexed it in
+  joint order, so "knee load" was right hip + right knee. Every walking
+  knee-load number before ~22:30 is wrong; all were re-run. Knee angles and
+  the knee-heat reward (selected by actuator name) were unaffected.
+
+Walking gait, same code for every run (`jump_eval.py`, `--walk-only` for
+walking tasks), at -1 / -0.5 / 0.5 / 1 / 2 m/s:
+
+| Run | Swing asymmetry | Knee load (x rating) | Stance knee at 0.5 m/s |
+|---|---|---|---|
+| CaT final1 s6 | 0.12 / 0.12 / 0.07 / 0.02 / 0.00 | 0.89 / 0.94 / 0.95 / 0.92 / 0.80 | 1.68 rad |
+| CaP final1 s7 | 0.66 / 0.85 / 0.38 / 0.19 / 0.08 | 0.49 / 0.76 / 0.71 / 0.75 / 0.75 | 1.47 rad |
+| vanilla final1 s4 | 0.13 / 0.11 / 0.19 / 0.90 / 0.43 | 0.48 / 0.38 / 0.20 / 0.37 / 0.88 | 0.32 rad |
+
+- Both constrained methods crouch and run their knees near the rating at
+  low speed, CaT worst.
+- Vanilla's posture reward keeps it straight-legged and cool.
+- CaT walks symmetrically; CaP is lop-sided at low speed and backward. This
+  motivated batch 2's symmetry loss and knee-heat reward.
+- Jump runs' walking asymmetry varies widely between seeds of the same task
+  (pilot task 0.89 vs 0.04 at 0.5 m/s), so the asymmetry is largely seed
+  luck.
+
+Teleop and demo (commits 6103dae, cc17f22):
+- `play --teleop-port` serves keys on localhost.
+- `teleop_hold.py` runs on a laptop (pynput) and gives hold-to-accelerate:
+  D/A or arrows at 1 m/s^2, release coasts back to 0 at 0.5 m/s^2, Space
+  jumps, [ / ] set the height.
+- With a teleop port the robot starts standing still with random jumps off;
+  M restores the task's random commands.
+- The viser Twist sliders override keys while enabled.
+- The viser Jump panel has a height slider, a Jump button and a Random jumps
+  checkbox.
+- `teleop_keys.py` is the single-press terminal variant.
+- Tested: the ramp and protocol (unit tests and a live socket test). Not
+  tested: a real laptop keyboard.
+
+Presentation prep (10 Dec, 10 min + Q&A; Guillaume live; mentor and PI on
+replay):
+- `logs/presentation_2026-12-10/` (not in git) holds:
+  - `make_figures.py`, figures 01-06 for the walking comparison and 07-09
+    for jumping, built from the eval JSONs. Colour follows the method: CaP
+    blue, CaT orange, vanilla aqua (validated palette).
+  - `demo_clip.py`: a scripted demo video plus a fixed-camera jump
+    filmstrip, made from a checkpoint.
+  - `make_deck.py`: a 5-slide deck, `C1_CaP_presentation_2026-12-10.pptx`,
+    with speaker notes.
+  - `preview_deck.py`: approximate previews, since LibreOffice isn't
+    installed here.
+- Batch-2 figures and slide 4 are pending batch 2's eval.
+
+Queue: batch 2 (finishing ~22:50) -> videos/wandb -> CBF (alpha 20, 10) ->
+lenient CaT max_p 0.001 (0.01 and 0.003 only if they can end before 08:00).
