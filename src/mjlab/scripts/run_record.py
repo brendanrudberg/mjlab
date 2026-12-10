@@ -321,6 +321,13 @@ SWEEPS: list[tuple[str, dict]] = [
         " batch 1 by a rule fixed before its results: highest mean jump"
         " score, score = mean over jump_eval settings of landed share x"
         " exp(-(apex err / 0.05)^2).",
+        "Landing-force constraint (each foot <= 3 body weights, 547 N,"
+        " placeholder; inside the jump window) added at the user's request"
+        " after batch 1: Jump-Land had the best jump score (0.257 vs"
+        " 0.04-0.16), one seed. The first launch without it (20:31) was"
+        " stopped at ~550 iterations and deleted.",
+        "Reward form: no shaping (batch-1 rule: mean jump score 0.164 vs"
+        " shaping 0.084, parabola 0.043; logs/jump/jumpnew_selection.txt).",
         "Several changes at once: a controller design, not an ablation.",
       ],
       "notebook": ["2026-12-09"],

@@ -226,11 +226,16 @@ def test_mirror_swaps_legs_and_skips_jump_samples():
 
 def test_jump_new_constraints_and_symmetry():
   from mjlab.tasks.velocity.config.c1 import (
+    C1_JUMP_LAND_CONSTRAINTS,
     C1_JUMP_NEW_CONSTRAINTS,
     C1_SYMMETRY_CFG,
   )
 
-  assert set(C1_JUMP_NEW_CONSTRAINTS) == set(C1_SOFT_CONSTRAINTS)
+  assert set(C1_JUMP_NEW_CONSTRAINTS) == set(C1_SOFT_CONSTRAINTS) | {"landing_force"}
+  assert (
+    C1_JUMP_NEW_CONSTRAINTS["landing_force"]
+    is C1_JUMP_LAND_CONSTRAINTS["landing_force"]
+  )
   for k in JUMP_GATED:
     assert C1_JUMP_NEW_CONSTRAINTS[k].gate is jump.not_airborne_jump
   assert (

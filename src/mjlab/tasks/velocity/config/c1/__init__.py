@@ -351,12 +351,17 @@ for _name, _env, _cons in (
 
 
 # New jump controller (2026-12-09): walking constraints gated off only while
-# airborne + landing, mirror symmetry masked during jumps and recovery; the
-# knee heat reward is in the env (caltech_c1_flat_jump_new_env_cfg). Task ids
+# airborne + landing, the landing-force constraint of -Jump-Land (best jump
+# score in batch 1, one seed; added at the user's request ~20:45), mirror
+# symmetry masked during jumps and recovery; the knee heat reward is in the env
+# (caltech_c1_flat_jump_new_env_cfg). Task ids
 # Mjlab-Velocity-Flat-C1-JumpNew[-NoShape|-Parabola] (the jump reward form).
 C1_JUMP_NEW_CONSTRAINTS = {
-  k: replace(c, gate=not_airborne_jump) if k in JUMP_GATED else c
-  for k, c in C1_SOFT_CONSTRAINTS.items()
+  **{
+    k: replace(c, gate=not_airborne_jump) if k in JUMP_GATED else c
+    for k, c in C1_SOFT_CONSTRAINTS.items()
+  },
+  "landing_force": C1_JUMP_LAND_CONSTRAINTS["landing_force"],
 }
 C1_SYMMETRY_CFG = {
   "data_augmentation_func": "mjlab.tasks.velocity.config.c1.symmetry:mirror",
