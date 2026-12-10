@@ -158,12 +158,44 @@ def evaluate(run_dir: Path, it: int, envs: int, task: str = TASK) -> dict:
   return out
 
 
+def walk_only(run_dir: Path, it: int, envs: int, task: str) -> dict:
+  """The walking section alone, for tasks without a jump command (e.g. the
+  walking method comparison's runs), with the checkpoint's own actuation."""
+  from mjlab.tasks.velocity.config.c1.checkpoint_actuation import (
+    apply_trained_actuation,
+  )
+
+  ckpt = run_dir / f"model_{it}.pt"
+  env_cfg = load_env_cfg(task, play=True)
+  env_cfg.scene.num_envs = envs
+  apply_trained_actuation(env_cfg, ckpt)
+  twist = env_cfg.commands["twist"]
+  assert isinstance(twist, UniformVelocityCommandCfg)
+  twist.rel_forward_envs = 0.0
+  agent_cfg = load_rl_cfg(task)
+  env = RslRlVecEnvWrapper(
+    ManagerBasedRlEnv(cfg=env_cfg, device=DEVICE), clip_actions=agent_cfg.clip_actions
+  )
+  runner = (load_runner_cls(task) or MjlabOnPolicyRunner)(
+    env, asdict(agent_cfg), device=DEVICE
+  )
+  runner.load(str(ckpt), load_cfg={"actor": True}, strict=True, map_location=DEVICE)
+  policy = runner.get_inference_policy(device=DEVICE)
+  out = walking(env, policy, twist, None, envs)
+  env.close()
+  return out
+
+
 def walking(env, policy, twist, term, envs: int) -> dict:
   base = env.unwrapped
   robot = base.scene["robot"]
   feet = base.scene["feet_ground_contact"]
   names = list(robot.joint_names)
-  knees = [i for i, n in enumerate(names) if "knee" in n]
+  knees = [i for i, n in enumerate(names) if "knee" in n]  # joint order
+  # The overload model stores motors in actuator order (L hip, R hip, L knee,
+  # R knee), not joint order (L hip, L knee, R hip, R knee). Fixed 2026-12-09:
+  # earlier walking evals indexed it in joint order (right hip + right knee).
+  knee_motors = [i for i, n in enumerate(robot.actuator_names) if "knee" in n]
   overload = base.event_manager.get_term_cfg("motor_overload").func
   dt = base.step_dt
   res = {}
@@ -186,7 +218,7 @@ def walking(env, policy, twist, term, envs: int) -> dict:
           continue
         err.append((robot.data.root_link_lin_vel_w[:, 0] - vx).abs()[~falls])
         load = torch.sqrt(overload.mean_sq) / 43.0
-        kl.append(load[:, knees].mean(1)[~falls])
+        kl.append(load[:, knee_motors].mean(1)[~falls])
         ka.append(robot.data.joint_pos[:, knees].mean(1)[~falls])
         td = feet.compute_first_contact(dt=dt) & ~falls[:, None]
         for f in (0, 1):
@@ -219,7 +251,20 @@ def main() -> None:
   p.add_argument("--iter", type=int, default=5000)
   p.add_argument("--envs", type=int, default=64)
   p.add_argument("--task", default=TASK)
+  p.add_argument(
+    "--walk-only",
+    action="store_true",
+    help="walking section only, for tasks without jumps; writes walk_eval_<iter>.json",
+  )
   a = p.parse_args()
+  if a.walk_only:
+    res = walk_only(a.run_dir, a.iter, a.envs, a.task)
+    path = a.run_dir / f"walk_eval_{a.iter}.json"
+    path.write_text(
+      json.dumps({"iter": a.iter, "task": a.task, "walking": res}, indent=1)
+    )
+    print(f"saved {path}")
+    return
   res = evaluate(a.run_dir, a.iter, a.envs, a.task)
   path = a.run_dir / f"jump_eval_{a.iter}.json"
   path.write_text(

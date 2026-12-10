@@ -316,3 +316,40 @@ def test_viser_jump_button_triggers_a_manual_jump():
   assert term.manual_only and term.manual_trigger == 0.95
   term._update_command(None)
   assert term.phase[0] == jump.ARMED and term.height[0] == 0.95
+
+
+def test_swing_symmetry_flags_a_limp_only_while_walking():
+  from mjlab.tasks.velocity.mdp import constraints as cstr
+
+  t = torch.tensor([[0.30, 0.20], [0.30, 0.28], [0.30, 0.20], [0.0, 0.25]])
+  feet = SimpleNamespace(data=SimpleNamespace(last_air_time=t))
+  cmd = torch.tensor([[1.0, 0, 0], [1.0, 0, 0], [0.0, 0, 0], [1.0, 0, 0]])
+  env = SimpleNamespace(
+    scene={"feet": feet}, command_manager=SimpleNamespace(get_command=lambda n: cmd)
+  )
+  c = cstr.swing_symmetry(env, "feet", "twist", limit=0.04)
+  # limp (0.10 s) violates; 0.02 s is fine; standing and no swing yet are off
+  assert c[0] > 0 and c[1] < 0 and c[2] < 0 and c[3] < 0
+
+
+def test_symft_task_fixes_curricula_at_their_final_values():
+  cfg = load_env_cfg("Mjlab-Velocity-Flat-C1-JumpNew-SymFT")
+  j = cfg.commands["jump"]
+  assert isinstance(j, jump.JumpCommandCfg)
+  assert j.start_step == 0 and j.height_stages == () and j.height_range == (0.70, 1.05)
+  stages = cfg.curriculum["command_vel"].params["velocity_stages"]
+  assert stages == [{"step": 0, "lin_vel_x": (-2.0, 5.0)}]
+  runner = load_runner_cls("Mjlab-Velocity-Flat-C1-JumpNew-SymFT")
+  cells = {
+    n: c.cell_contents
+    for n, c in zip(
+      runner.__init__.__code__.co_freevars,
+      runner.__init__.__closure__,  # type: ignore[union-attr]
+      strict=True,
+    )
+  }
+  assert cells["cat_kwargs"] == {"ramp_steps": 1}
+  assert "swing_symmetry" in cells["constraints"]
+  assert "knee_heat" not in cfg.rewards
+  assert cfg.rewards["motor_heat"].func is jump.motor_heat
+  assert cfg.rewards["motor_heat"].weight == -0.1

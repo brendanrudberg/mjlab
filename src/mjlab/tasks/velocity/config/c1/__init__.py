@@ -8,6 +8,7 @@ from mjlab.tasks.velocity.mdp.jump import (
   jumping,
   not_airborne_jump,
   not_jumping,
+  walking_only,
 )
 from mjlab.tasks.velocity.rl import VelocityOnPolicyRunner
 
@@ -23,6 +24,7 @@ from .env_cfgs import (
   caltech_c1_flat_jump_new_env_cfg,
   caltech_c1_flat_jump_noshape_env_cfg,
   caltech_c1_flat_jump_parabola_env_cfg,
+  caltech_c1_flat_jump_symft_env_cfg,
   caltech_c1_flat_vanilla_env_cfg,
   caltech_c1_rough_env_cfg,
   with_com_height,
@@ -387,3 +389,34 @@ for _suffix, _reward in (
     rl_cfg=_jump_rl_cfg(),
     runner_cls=_JUMP_NEW_RUNNER,
   )
+
+
+# Symmetry fine-tune (2026-12-09 night, user): batch 2's controller with a
+# swing-symmetry constraint (|left - right swing time| <= 0.04 s while walking),
+# resumed from JumpNew-NoShape s2. The mirror loss made the policy equivariant
+# (loss ~0.007) but the gait still limps at some speeds: an equivariant policy
+# can settle into either of a mirrored pair of asymmetric gaits. ramp_steps = 1:
+# constraints at full strength from the start (the resumed policy already
+# walks; the step counter restarts at 0).
+SWING_SYMMETRY_LIMIT = 0.04
+C1_JUMP_SYMFT_CONSTRAINTS = {
+  **C1_JUMP_NEW_CONSTRAINTS,
+  "swing_symmetry": ConstraintCfg(
+    cstr.swing_symmetry,
+    {"sensor_name": FEET, "command_name": "twist", "limit": SWING_SYMMETRY_LIMIT},
+    gate=walking_only,
+  ),
+}
+register_mjlab_task(
+  task_id="Mjlab-Velocity-Flat-C1-JumpNew-SymFT",
+  env_cfg=caltech_c1_flat_jump_symft_env_cfg(),
+  play_env_cfg=caltech_c1_flat_jump_symft_env_cfg(play=True),
+  rl_cfg=_jump_rl_cfg(),
+  runner_cls=make_cat_runner(
+    VelocityOnPolicyRunner,
+    C1_JUMP_SYMFT_CONSTRAINTS,
+    penalty_weight=PENALTY_WEIGHT,
+    symmetry_cfg=C1_SYMMETRY_CFG,
+    ramp_steps=1,
+  ),
+)

@@ -146,6 +146,21 @@ def base_pitch(env, limit: float, asset_cfg: SceneEntityCfg = _ROBOT) -> torch.T
   return torch.abs(asset.data.projected_gravity_b[:, 0]) - limit
 
 
+def swing_symmetry(
+  env, sensor_name: str, command_name: str, limit: float, min_speed: float = 0.1
+) -> torch.Tensor:
+  """Left/right gait symmetry: |last swing time left - right| above `limit` s,
+  while |commanded vx| >= min_speed and both feet have swung. Holds between
+  touchdowns, so a limp is charged over the whole stride. [B]"""
+  contact: ContactSensor = env.scene[sensor_name]
+  assert contact.data.last_air_time is not None
+  t = contact.data.last_air_time
+  cmd = env.command_manager.get_command(command_name)
+  assert cmd is not None
+  active = (cmd[:, 0].abs() >= min_speed) & (t > 0).all(dim=1)
+  return torch.where(active, (t[:, 0] - t[:, 1]).abs() - limit, -1.0)
+
+
 def foot_force(env, sensor_name: str, limit: float) -> torch.Tensor:
   """Each foot's ground reaction force magnitude above `limit` N. [B, 2]"""
   contact: ContactSensor = env.scene[sensor_name]

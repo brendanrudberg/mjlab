@@ -72,6 +72,7 @@ LABEL_TASKS = [
   (r"penalized-jnew", "Mjlab-Velocity-Flat-C1-JumpNew"),
   (r"penalized-jnewnoshape", "Mjlab-Velocity-Flat-C1-JumpNew-NoShape"),
   (r"penalized-jnewparabola", "Mjlab-Velocity-Flat-C1-JumpNew-Parabola"),
+  (r"penalized-jnewsym", "Mjlab-Velocity-Flat-C1-JumpNew-SymFT"),
   (r"penalized-jcomnoshape", "Mjlab-Velocity-Flat-C1-JumpCom-NoShape"),
   (r"penalized-jcomparabola", "Mjlab-Velocity-Flat-C1-JumpCom-Parabola"),
   (r"penalized-jcomland", "Mjlab-Velocity-Flat-C1-JumpCom-Land"),
@@ -329,6 +330,34 @@ SWEEPS: list[tuple[str, dict]] = [
         "Reward form: no shaping (batch-1 rule: mean jump score 0.164 vs"
         " shaping 0.084, parabola 0.043; logs/jump/jumpnew_selection.txt).",
         "Several changes at once: a controller design, not an ablation.",
+      ],
+      "notebook": ["2026-12-09"],
+    },
+  ),
+  (
+    "_symft_",
+    {
+      "purpose": "Swing-symmetry + all-motor-heat fine-tune of the batch-2 jump"
+      " controller (JumpNew-NoShape s2, model_5000), 1500 more iterations, for"
+      " the demo.",
+      "decisions": [
+        "User (2026-12-09 ~23:30): batch 2's slow forward walk is lop-sided;"
+        " the mirror loss was ~0.007, so the policy is already equivariant and"
+        " the asymmetry is a symmetry-broken gait. Fix: a CaP constraint"
+        " |last swing time L - R| <= 0.04 s while walking (|cmd| >= 0.1 m/s,"
+        " not in a jump or its recovery).",
+        "User (~23:45): knee_heat replaced by motor_heat over all four"
+        " motors, -0.1 x max(0, 1 - |cmd vx|/2) x sum (tau/43)^2, off in jumps:"
+        " hw_demand.py showed knee_heat moved the load to the hips (hips ~0.95"
+        " of rating at 0.5-1 m/s; total torque^2 ~40% above walking CaP).",
+        "Resumed, so the step counter restarts: curricula fixed at final"
+        " values (commands -2..5 m/s, jumps from step 0 at 0.70-1.05 m);"
+        " CaT ramp_steps = 1 (constraints at full strength).",
+        "Swap rule, fixed before the run: replaces s2 for the demo only if"
+        " walking swing asymmetry <= 0.15 at both -0.5 and +0.5 m/s and jump"
+        " score >= 0.9 x s2's 0.826.",
+        "Queued after lenient CaT max_p 0.001, before the optional lenient"
+        " settings, to finish before 08:00.",
       ],
       "notebook": ["2026-12-09"],
     },

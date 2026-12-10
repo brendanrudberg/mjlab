@@ -506,3 +506,37 @@ def caltech_c1_flat_jump_new_env_cfg(
     params={"rated_torque": RATED_TORQUE, "fast_speed": 2.0},
   )
   return cfg
+
+
+MOTOR_HEAT_ALL_WEIGHT = -0.1
+
+
+# Symmetry fine-tune (2026-12-09 night): resume JumpNew-NoShape s2 from
+# model_5000 with a swing-symmetry constraint. The env step counter restarts at
+# 0 on resume, so every step-based curriculum is fixed at its final value:
+# commands -2..5 m/s, jumps on from step 0 at 0.70-1.05 m.
+def caltech_c1_flat_jump_symft_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  cfg = caltech_c1_flat_jump_new_env_cfg(play=play, reward="noshape")
+  jump_cmd = cfg.commands["jump"]
+  assert isinstance(jump_cmd, jump.JumpCommandCfg)
+  jump_cmd.start_step = 0
+  jump_cmd.height_range = (0.70, JUMP_NEW_HEIGHT_STAGES[-1][2])
+  jump_cmd.height_stages = ()
+  if not play:
+    twist_cmd = cfg.commands["twist"]
+    assert isinstance(twist_cmd, UniformVelocityCommandCfg)
+    twist_cmd.ranges.lin_vel_x = (-2.0, 5.0)
+    cfg.curriculum["command_vel"].params["velocity_stages"] = [
+      {"step": 0, "lin_vel_x": (-2.0, 5.0)}
+    ]
+  # All-motor heat instead of knee heat (user, 2026-12-09 ~23:45): knee_heat
+  # moved the load to the hips (hip RMS ~0.95 of rating at 0.5-1 m/s, total
+  # torque^2 ~40% higher than walking CaP). Weight 0.1 keeps the cost near the
+  # knee term's ~20% of tracking at the current all-motor load (sum ~2.1).
+  del cfg.rewards["knee_heat"]
+  cfg.rewards["motor_heat"] = RewardTermCfg(
+    func=jump.motor_heat,
+    weight=MOTOR_HEAT_ALL_WEIGHT,
+    params={"rated_torque": RATED_TORQUE, "fast_speed": 2.0},
+  )
+  return cfg

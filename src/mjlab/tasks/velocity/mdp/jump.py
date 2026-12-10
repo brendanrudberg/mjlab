@@ -405,3 +405,23 @@ def knee_heat(
   scale = (1.0 - cmd[:, 0].abs() / fast_speed).clamp(min=0.0)
   walking = ~_jump(env, jump_command).jump_or_recovery
   return tau.square().sum(dim=1) * scale * walking.float()
+
+
+def motor_heat(
+  env: ManagerBasedRlEnv,
+  rated_torque: float,
+  fast_speed: float,
+  command_name: str = "twist",
+  jump_command: str = "jump",
+) -> torch.Tensor:
+  """Motor heat over all motors, sum of (torque / rated)^2, scaled by
+  max(0, 1 - |commanded vx| / fast_speed); zero during a jump and its recovery.
+  Replaces knee_heat, which moved the load from the knees to the hips instead of
+  reducing it. Use with a negative weight."""
+  robot = env.scene["robot"]
+  tau = robot.data.actuator_force / rated_torque
+  cmd = env.command_manager.get_command(command_name)
+  assert cmd is not None
+  scale = (1.0 - cmd[:, 0].abs() / fast_speed).clamp(min=0.0)
+  walking = ~_jump(env, jump_command).jump_or_recovery
+  return tau.square().sum(dim=1) * scale * walking.float()
